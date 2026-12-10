@@ -44,6 +44,8 @@
     if (/^ielts-practice-/i.test(examId)) {
       return String(row?.final_payload?.practiceLabel || examId).replace(/^ielts-/, "").trim() || "Practice";
     }
+    const viaRegistry = Registry()?.getExamIdLabel?.(examId);
+    if (viaRegistry) return viaRegistry;
     const m = examId.match(/(\d+)/);
     return m ? `IELTS Test ${Number(m[1])}` : (examId || "IELTS Test");
   }

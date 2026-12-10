@@ -131,6 +131,8 @@
 
   function examLabel(row) {
     const examId = String(row?.exam_id || row?.active_test_id || "");
+    const viaRegistry = Registry()?.getExamIdLabel?.(examId);
+    if (viaRegistry) return viaRegistry;
     const m = examId.match(/(\d+)/);
     return m ? `IELTS Test ${Number(m[1])}` : (examId || "IELTS Test");
   }
@@ -352,7 +354,7 @@
 
   function examDisplayName(testId) {
     const value = String(testId || "ielts1");
-    return value.replace("ielts", "IELTS Test ");
+    return Registry()?.getTestLabel?.(value) || value.replace("ielts", "IELTS Test ");
   }
 
   function setText(id, value) {

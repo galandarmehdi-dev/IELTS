@@ -48,7 +48,7 @@
   function testName(id) {
     const value = String(id || "").trim();
     if (value.startsWith("imp-")) return registry()?.getTestLabel?.(value) || "Imported exam";
-    return value.replace("ielts", "IELTS Test ");
+    return registry()?.getTestLabel?.(value) || value.replace("ielts", "IELTS Test ");
   }
 
   function formatAssignmentTarget(testId) {
@@ -140,7 +140,7 @@
         });
         return;
       }
-      const label = id.replace("ielts", "IELTS Test ");
+      const label = registry()?.getTestLabel?.(id) || id.replace("ielts", "IELTS Test ");
       options.push({ id, label: `Full Test ${label.replace("IELTS Test ", "")}`, kind: "test", testId: id });
       options.push({ id: `practice|reading|${id}|full`, label: `${label} · Reading (full)`, kind: "practice" });
       options.push({ id: `practice|reading|${id}|section1`, label: `${label} · Reading Section 1`, kind: "practice" });

@@ -220,12 +220,30 @@
     return TESTS.byId[testId] || TESTS.byId[TESTS.defaultTestId];
   }
 
+  // Display numbers for built-in tests whose shown number differs from the internal id (ielts9 is
+  // shown as "IELTS Test 183"). Only the name changes; ids, keys, scores and storage keep the old number.
+  // Keep in sync with BUILTIN_TEST_DISPLAY_NUMBERS in src/worker.mjs.
+  const TEST_DISPLAY_NUMBERS = { 9: 183, 15: 184, 20: 161, 21: 162, 22: 214, 23: 213 };
+
+  function getTestDisplayNumber(internalNumber) {
+    const n = Number(internalNumber);
+    if (!Number.isFinite(n)) return internalNumber;
+    return TEST_DISPLAY_NUMBERS[n] || n;
+  }
+
+  // Label for any exam id from saved results ("ielts9", "ielts-full-009", "ielts-practice-reading-009").
+  function getExamIdLabel(examId) {
+    const value = String(examId || "").trim();
+    const m = value.match(/(\d+)/);
+    return m ? `IELTS Test ${getTestDisplayNumber(m[1])}` : (value || "IELTS Test");
+  }
+
   function getTestLabel(testId) {
     const cfg = getTestConfig(testId);
     if (!cfg) return "IELTS Test";
     if (cfg.imported && cfg.title) return cfg.title;
     const digits = String(cfg.id || testId || "").match(/(\d+)$/);
-    return digits ? `IELTS Test ${digits[1]}` : String(cfg.id || "IELTS Test");
+    return digits ? `IELTS Test ${getTestDisplayNumber(digits[1])}` : String(cfg.id || "IELTS Test");
   }
 
   function keysFor(testId) {
@@ -980,6 +998,8 @@
     setActiveTestId,
     getTestConfig,
     getTestLabel,
+    getTestDisplayNumber,
+    getExamIdLabel,
     keysFor,
     getScopedKeys,
     getScopedReadingTestId,

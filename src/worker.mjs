@@ -9190,13 +9190,17 @@ function inferPracticeSection(examId) {
   return "";
 }
 
+// Display numbers for built-in tests (ielts9 is shown as "IELTS Test 183"). Names only; ids stay.
+// Keep in sync with TEST_DISPLAY_NUMBERS in assets/js/tests/registry.js.
+const BUILTIN_TEST_DISPLAY_NUMBERS = { 9: 183, 15: 184, 20: 161, 21: 162, 22: 214, 23: 213 };
+
 function inferPracticeLabel(examId) {
   const value = String(examId || "").trim().toLowerCase();
   if (!isPracticeExamId(value)) return String(examId || "").trim();
   const match = value.match(/ielts-practice-(listening|reading|writing)-(\d+)(?:-(section|part|task)-(\d+))?/i);
   if (!match) return String(examId || "").trim();
   const [, section, number, scopeKind, scopeValue] = match;
-  const testLabel = `IELTS Test ${Number(number)}`;
+  const testLabel = `IELTS Test ${BUILTIN_TEST_DISPLAY_NUMBERS[Number(number)] || Number(number)}`;
   const sectionLabel = section.charAt(0).toUpperCase() + section.slice(1);
   if (!scopeKind || !scopeValue) return `${testLabel} · ${sectionLabel} practice`;
   const scopeMap = { section: "Section", part: "Section", task: "Task" };

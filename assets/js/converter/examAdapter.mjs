@@ -73,10 +73,14 @@ export function gapItems(bodyLines) {
   return items;
 }
 
+// A choose-TWO/THREE group gets ONE shared key on every question ("C / E" on both), which the marking engine
+// (src/grading.mjs, findAnswerGroups) scores letter by letter in any order. Separate keys ("C", "E") would mark
+// a correct letter in the "wrong" box as 0 (see docs/CONTENT-AUDIT-2026-11-26.md section 2).
 function multiAnswerKeys(g, keys) {
   const set = g.multi?.answerSet || [];
   if (!set.length) return;
-  for (let i = 0; i < g.range[1] - g.range[0] + 1; i += 1) keys[g.range[0] + i] = set[i] || "";
+  const shared = set.length > 1 ? set.join(" / ") : set[0];
+  for (let i = 0; i < g.range[1] - g.range[0] + 1; i += 1) keys[g.range[0] + i] = shared;
 }
 
 // ---------- Reading ----------
@@ -90,7 +94,6 @@ function readingBlock(g, parsed, mediaMap, issues) {
     case "multiple_choice":
       return { type: "mcq", ...base, items: items.map((i) => ({ q: i.q, text: plain(i.html), choices: Object.fromEntries((i.options || []).map((o) => [o.letter, plain(o.html)])) })) };
     case "multiple_answer":
-      issues.push({ severity: "warning", code: "multi_answer_order", message: `Questions ${g.range[0]}-${g.range[1]}: the Reading player marks each box separately, so students must enter the letters in ascending order.` });
       return { type: "multiTextChoices", ...base, choices: g.options.map((o) => ({ letter: o.letter, text: plain(o.html) })), items: items.map((i) => ({ q: i.q, text: "Choose one" })) };
     case "matching_information":
       return { type: "endingsMatch", ...base, endings: Object.fromEntries(g.options.map((o) => [o.letter, plain(o.html) || `Paragraph ${o.letter}`])), items: items.map((i) => ({ q: i.q, text: plain(i.html) })) };

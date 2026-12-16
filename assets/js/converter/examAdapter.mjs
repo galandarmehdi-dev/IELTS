@@ -125,6 +125,8 @@ function readingBlock(g, parsed, mediaMap, issues) {
     case "form_completion":
     case "table_completion": {
       const block = { type: "sentenceGaps", ...base };
+      // A summary reads as one flowing paragraph in the player (see renderSentenceGapsBlock); notes/sentences stay as lines.
+      if (g.type === "summary_completion") block.display = "paragraph";
       if (g.title) block.instructions = [...base.instructions, plain(g.title)];
       const gaps = g.table ? g.table.rows.map((row) => ({ html: row.filter((c) => !c.header).map((c) => c.html).join(" ") })).filter((r) => r.html.trim()) : g.bodyLines;
       block.items = g.bodyLines.length || g.table ? gapItems(gaps) : [];

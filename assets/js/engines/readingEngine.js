@@ -913,6 +913,8 @@ The same goes for all of us, almost all the time. We think we're smart; we're co
     }
 
     function renderInlineReviewNotes(rows, revealed) {
+      // Notes for gaps inside a flowing summary paragraph go after the whole paragraph, in question order.
+      document.querySelectorAll("#qCard [data-reading-flow]").forEach((flow) => { flow._lastReviewNote = null; });
       rows.forEach((row) => {
         const host = findReadingReviewHost(row.q);
         if (!host) return;
@@ -935,7 +937,13 @@ The same goes for all of us, almost all the time. We think we're smart; we're co
         appendInlineReviewValue(note, "Your answer", String(row.student || "—"));
         if (revealed) appendInlineReviewValue(note, "Correct answer", String(row.correct || "—"));
 
-        host.insertAdjacentElement("afterend", note);
+        const flow = host.closest("[data-reading-flow]");
+        if (flow) {
+          (flow._lastReviewNote && flow._lastReviewNote.isConnected ? flow._lastReviewNote : flow.closest(".optionsBox") || flow).insertAdjacentElement("afterend", note);
+          flow._lastReviewNote = note;
+        } else {
+          host.insertAdjacentElement("afterend", note);
+        }
       });
     }
 
@@ -1547,6 +1555,51 @@ The same goes for all of us, almost all the time. We think we're smart; we're co
     });
 
     panel.appendChild(box);
+  }
+
+  // Summary completion reads as one flowing paragraph with the gaps inline, like the printed paper.
+  // (Notes, sentence completion, forms and tables stay as separate lines.) block.display = "list" opts out.
+  const instructionText = [].concat(Array.isArray(cfg.instructions) ? cfg.instructions : []).join(" ");
+  const flowAsParagraph =
+    cfg.display === "paragraph" ||
+    (cfg.display !== "list" && /\bsummary\b/i.test(instructionText) && (cfg.items || []).length > 1);
+  if (flowAsParagraph) {
+    const box = document.createElement("div");
+    box.className = "optionsBox";
+    const para = document.createElement("div");
+    para.setAttribute("data-reading-flow", "1");
+    para.style.lineHeight = "2.3";
+    (cfg.items || []).forEach((item) => {
+      const attached = Boolean(item.inlineWithPrevious || item.leadingBlank);
+      const before = attached ? "" : String(item.text || "").trim();
+      const after = String((attached ? item.text2 : item.tail) || "").trim();
+      if (before) para.appendChild(document.createTextNode(before + " "));
+
+      const host = document.createElement("span");
+      host.dataset.readingQuestionHost = String(item.q);
+      const qnum = document.createElement("span");
+      qnum.className = "qbox";
+      qnum.style.display = "inline-flex";
+      qnum.style.width = "28px";
+      qnum.style.height = "28px";
+      qnum.style.margin = "0 4px 0 2px";
+      qnum.style.verticalAlign = "middle";
+      qnum.textContent = String(item.q);
+      host.appendChild(qnum);
+      const inlineGap = document.createElement("span");
+      inlineGap.className = "gapInline";
+      inlineGap.style.margin = "0 2px";
+      const input = document.createElement("input");
+      bindGapInput(input, item.q);
+      input.style.width = "150px";
+      inlineGap.appendChild(input);
+      host.appendChild(inlineGap);
+      para.appendChild(host);
+      para.appendChild(document.createTextNode(after ? ` ${after} ` : " "));
+    });
+    box.appendChild(para);
+    panel.appendChild(box);
+    return panel;
   }
 
   (cfg.items || []).forEach((item) => {

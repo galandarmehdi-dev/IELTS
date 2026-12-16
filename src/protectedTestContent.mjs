@@ -4064,11 +4064,21 @@ const test10 = {
   },
 
   writing: {
-    task1Type: "Line graph",
+    task1Type: "Mixed chart",
     task2Type: "Agree or disagree",
-    task1Html: `<p>The chart below gives information about European people of different age groups who went to the gym once a month or more between 1990 and 2010.</p>`,
-    task1ImageSrc: "https://audio.ieltsmock.org/654416156_1285183377045727_339760894409887745_n.jpg",
-    task2Html: `<p>Some people believe that not all students have a natural ability for learning other languages, so schools should not force them to learn new languages. To what extent do you agree or disagree?</p>`,
+    task1Html: `
+      You should spend about 20 minutes on this task.<br>
+      The line graph shows how much money overseas visitors spent in the UK from 1980 - 2010 and the pie charts show the reasons for their visits in 1980 and 2010.<br>
+      Summarise the information by selecting and reporting the main features and make comparisons where relevant.<br>
+      <b>Write at least 150 words.</b>
+    `,
+    task1ImageSrc: "https://audio.ieltsmock.org/Screenshot%202026-12-16%20at%2010.17.30.png",
+    task2Html: `
+      Write about the following topic:<br><br>
+      Countries should buy goods made at home rather than imported products, even if they cost more. To what extent do you agree or disagree?<br><br>
+      Give reasons for your answer and include any relevant examples from your own knowledge and experience.<br><br>
+      <b>Write at least 250 words.</b>
+    `,
     samples: { task1: [], task2: [] },
   },
   reading: {
@@ -4650,18 +4660,18 @@ const test11 = {
   },
 
   writing: {
-    task1Type: "Bar chart",
-    task2Type: "Problem and solution",
+    task1Type: "Mixed chart",
+    task2Type: "Agree or disagree",
     task1Html: `
       You should spend about 20 minutes on this task.<br>
-      The bar chart shows the percentage of adult male smokers in seven countries along with the world average in 2000 and 2015.<br>
+      The pie chart shows average monthly student expenditure in the UK in 2016. The bar chart shows sources of student income in the same year.<br>
       Summarise the information by selecting and reporting the main features and make comparisons where relevant.<br>
       <b>Write at least 150 words.</b>
     `,
-    task1ImageSrc: "https://audio.ieltsmock.org/WT1BG.png",
+    task1ImageSrc: "https://audio.ieltsmock.org/Screenshot%202026-12-16%20at%2010.17.46.png",
     task2Html: `
       Write about the following topic:<br><br>
-      Some species of animals are almost extinct; and many others seem to be fast approaching a similar risk. What are the reasons for this? What should be done to solve this problem?<br><br>
+      Companies have a moral duty to look after the wellbeing of their workers and the environment, even if this reduces their profits. To what extent do you agree or disagree?<br><br>
       Give reasons for your answer and include any relevant examples from your own knowledge and experience.<br><br>
       <b>Write at least 250 words.</b>
     `

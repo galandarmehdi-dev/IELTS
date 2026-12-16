@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { parseExamHtml, parseWritingHtml } from "../assets/js/converter/examParser.mjs";
 import { convertToEngineContent, convertWritingToEngineContent, gapItems } from "../assets/js/converter/examAdapter.mjs";
-import { getImportedAnswerMap, hydrateImportedExams, invalidateImportedExamCache, validateImportedExam, sanitizeImportedContent } from "../src/importedExams.mjs";
+import { findAnswerGroups, markSection } from "../src/grading.mjs";
+import { getImportedAnswerMap,hydrateImportedExams, invalidateImportedExamCache, validateImportedExam, sanitizeImportedContent } from "../src/importedExams.mjs";
 
 const parseHtml = (h) => new JSDOM(h).window.document;
 const BASE = "https://practicepteonline.com";
@@ -49,10 +50,14 @@ test("reading blocks carry instructions, word bank, summary flow and the diagram
   assert.equal(p3.blocks[1].items[0].q, 33);
 });
 
-test("reading multi-answer keys become ascending letters per question and are flagged", () => {
+test("reading multi-answer groups get one shared key so any order is marked correct", () => {
   const { out } = run("ielts-reading-test-1.html");
-  assert.deepEqual([18, 19, 20, 21, 22].map((q) => out.answerKeys[q]), ["A", "D", "E", "F", "J"]);
-  assert.ok(out.issues.some((i) => i.code === "multi_answer_order"));
+  assert.deepEqual([18, 19, 20, 21, 22].map((q) => out.answerKeys[q]), Array(5).fill("A / D / E / F / J"));
+  assert.ok(!out.issues.some((i) => i.code === "multi_answer_order"));
+  const groups = findAnswerGroups(out.answerKeys);
+  assert.deepEqual(groups.find((g) => g.questions[0] === 18)?.questions, [18, 19, 20, 21, 22]);
+  const reversed = { 18: "J", 19: "F", 20: "E", 21: "D", 22: "A" };
+  assert.equal(markSection(out.answerKeys, reversed).total, 5);
 });
 
 test("listening html uses the player's markup and exposes all 40 questions", () => {
@@ -78,9 +83,9 @@ test("listening html uses the player's markup and exposes all 40 questions", () 
   assert.equal(doc.querySelectorAll("input[data-lq-radio]").length, 12);
 });
 
-test("listening multi-answer keys are sorted so order never matters", () => {
+test("listening multi-answer groups share one key so order never matters", () => {
   const { out } = run("ielts-listening-185.html");
-  assert.deepEqual([21, 22, 23, 24].map((q) => out.answerKeys[q]), ["C", "E", "B", "E"]);
+  assert.deepEqual([21, 22, 23, 24].map((q) => out.answerKeys[q]), ["C / E", "C / E", "B / E", "B / E"]);
   assert.equal(out.answerKeys[1], "Egg");
 });
 

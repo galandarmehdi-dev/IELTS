@@ -61,7 +61,7 @@ test("admin converter: drop files, fix media via source URL, save drafts, review
   assert.equal(Object.keys(reading.answerKeys).length, 40);
   assert.equal(reading.content.reading.parts.length, 3);
   assert.equal(listening.content.listening.audioSrc, "https://audio.ieltsmock.org/wp-content/uploads/audio/185_we.mp3");
-  assert.deepEqual([21, 22, 23, 24].map((q) => listening.answerKeys[q]), ["C", "E", "B", "E"]);
+  assert.deepEqual([21, 22, 23, 24].map((q) => listening.answerKeys[q]), ["C / E", "C / E", "B / E", "B / E"]);
   assert.match(listening.sourceHash, /^[a-f0-9]{64}$/);
   assert.ok(!JSON.stringify(saves).match(/<script/i));
 });

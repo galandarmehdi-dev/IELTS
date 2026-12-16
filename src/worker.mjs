@@ -11,6 +11,7 @@ import {
   getImportedTestNumber,
   getPublishedImportedExamByNumber,
   getPublishedImportedExam,
+  ensureImportedExam,
   hydrateImportedExams,
   invalidateImportedExamCache,
   isImportedTestId,
@@ -387,7 +388,7 @@ async function handleProtectedTestContentApi(request, env) {
   const testId = oneLine(url.searchParams.get("testId") || "").toLowerCase();
   let content = getProtectedTestContent(testId);
   if (!content && isImportedTestId(testId)) {
-    const row = getPublishedImportedExam(testId);
+    const row = getPublishedImportedExam(testId) || (await ensureImportedExam(env, supabaseServiceRequest, testId));
     if (row) content = row.content;
     else if (url.searchParams.get("preview") === "1" && (await authenticateAdmin(request, env)).ok) {
       const res = await supabaseServiceRequest(env, "/rest/v1/imported_exams", {

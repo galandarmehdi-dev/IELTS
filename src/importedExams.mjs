@@ -4,7 +4,15 @@ const CACHE_TTL_MS = 60 * 1000;
 // A refresh that takes longer than this is abandoned for the current request, so a slow or
 // unreachable Supabase cannot hold up every /api/ call (login included).
 const REFRESH_TIMEOUT_MS = 4 * 1000;
+// After a failed first load, retry after this long instead of waiting a whole TTL (a stale map is fine, an empty one is not).
+const FAILED_LOAD_RETRY_MS = 5 * 1000;
 const published = { at: 0, byId: new Map(), loaded: false, inflight: null };
+
+// Marks a refresh as failed. Once the exams have loaded, keep serving them for a whole TTL (back off);
+// if nothing has ever loaded, retry soon so one bad request cannot leave this isolate empty for a minute.
+function markRefreshFailed() {
+  published.at = published.loaded ? Date.now() : Date.now() - (CACHE_TTL_MS - FAILED_LOAD_RETRY_MS);
+}
 
 export const IMPORTED_ID_PREFIX = "imp-";
 
@@ -126,7 +134,7 @@ async function refresh(env, serviceRequest) {
     query: { select: "test_id,skill,content,answer_keys,organization_id,validation", status: "eq.published", limit: "1000" },
   });
   if (!res.ok) {
-    published.at = Date.now();
+    markRefreshFailed();
     return;
   }
   const next = new Map();
@@ -138,12 +146,22 @@ async function refresh(env, serviceRequest) {
   published.loaded = true;
 }
 
-function startRefresh(env, serviceRequest) {
+async function waitFor(promise, ms) {
+  let timer;
+  try {
+    await Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function startRefresh(env, serviceRequest, force = false) {
+  if (force && !published.inflight) published.at = 0;
   if (!published.inflight) {
     published.inflight = refresh(env, serviceRequest)
       .catch(() => {
-        // Imported exams are optional; back off for one TTL instead of retrying on every request.
-        published.at = Date.now();
+        // Imported exams are optional; back off instead of retrying on every request.
+        markRefreshFailed();
       })
       .finally(() => {
         published.inflight = null;
@@ -165,14 +183,11 @@ export async function hydrateImportedExams(env, serviceRequest, ctx) {
       if (typeof ctx?.waitUntil === "function") ctx.waitUntil(pending);
       return;
     }
-    let timer;
-    await Promise.race([
-      pending,
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, REFRESH_TIMEOUT_MS);
-      }),
-    ]);
-    clearTimeout(timer);
+    await waitFor(pending, REFRESH_TIMEOUT_MS);
+    // The first load FAILED (it finished without loading anything): try once more before answering, so a cold isolate
+    // does not report imported exams as missing. A load that is merely slow or hanging is not retried here, so an
+    // unreachable Supabase still costs at most REFRESH_TIMEOUT_MS per request.
+    if (!published.loaded && !published.inflight) await waitFor(startRefresh(env, serviceRequest, true), REFRESH_TIMEOUT_MS);
   } catch {
     // Imported exams are optional; never break the request path.
   }
@@ -195,6 +210,32 @@ export function getPublishedImportedExamByNumber(testNumber) {
 
 export function getPublishedImportedExam(testId) {
   return published.byId.get(String(testId || "").toLowerCase()) || null;
+}
+
+// Cache first, then ONE published row straight from the database (added to the cache). For request paths that must
+// not report a published exam as missing just because this isolate's cache is empty or stale.
+export async function ensureImportedExam(env, serviceRequest, testId) {
+  const id = String(testId || "").toLowerCase();
+  const cached = getPublishedImportedExam(id);
+  if (cached || !isImportedTestId(id)) return cached;
+  try {
+    const res = await serviceRequest(env, "/rest/v1/imported_exams", {
+      query: { select: "test_id,skill,content,answer_keys,organization_id,validation", status: "eq.published", test_id: `eq.${id}`, limit: "1" },
+    });
+    const row = res.ok && Array.isArray(res.data) ? res.data[0] : null;
+    if (row) published.byId.set(id, row);
+    return row || null;
+  } catch {
+    return null;
+  }
+}
+
+// Test hook: resets the module cache.
+export function __resetImportedExamCacheForTests() {
+  published.at = 0;
+  published.byId = new Map();
+  published.loaded = false;
+  published.inflight = null;
 }
 
 export function getImportedAnswerMap(testId, skill) {

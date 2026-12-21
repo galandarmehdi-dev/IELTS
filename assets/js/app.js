@@ -2103,6 +2103,14 @@
       try { applyAdminFilters(); } catch (e) {}
     }
 
+    // "ielts-full-030" -> "Test 154 (030)": the test's name with its code (the number in the exam id).
+    function examIdLabel(examId) {
+      const value = String(examId || "").trim();
+      if (!value) return "";
+      if (/^ielts-practice-/i.test(value) || value.toLowerCase() === "placement-diagnostic") return value;
+      return R()?.getExamIdLabel?.(value) || value;
+    }
+
     function fillExamFilter(rows) {
       const sel = $("adminResultsExamFilter");
       if (!sel) return;
@@ -2116,7 +2124,7 @@
       exams.forEach((examId) => {
         const option = document.createElement("option");
         option.value = examId;
-        option.textContent = examId;
+        option.textContent = examIdLabel(examId) || examId;
         sel.appendChild(option);
       });
       sel.value = exams.includes(current) ? current : "";
@@ -2616,7 +2624,8 @@
         tr.appendChild(nameTd);
 
         const examTd = document.createElement("td");
-        examTd.textContent = isDiagnostic ? "Placement Diagnostic" : (row.practiceLabel || row.examId || "—");
+        examTd.textContent = isDiagnostic ? "Placement Diagnostic" : (row.practiceLabel || examIdLabel(row.examId) || "—");
+        if (!isDiagnostic && row.examId) examTd.title = String(row.examId);
         tr.appendChild(examTd);
 
         const listeningTd = document.createElement("td");
@@ -2771,7 +2780,7 @@
       $("adminDetailTitle").textContent = resolvedRow.studentFullName || "Result details";
       const metaEl = $("adminDetailMeta");
       clearElement(metaEl);
-      appendLabeledLine(metaEl, "Test", isDiagnostic ? "Placement Diagnostic" : (resolvedRow.practiceLabel || resolvedRow.examId || "—"));
+      appendLabeledLine(metaEl, "Test", isDiagnostic ? "Placement Diagnostic" : (resolvedRow.practiceLabel || examIdLabel(resolvedRow.examId) || "—"));
       appendLabeledLine(metaEl, "Submitted", fmtDate(resolvedRow.submittedAt));
       appendLabeledLine(metaEl, "Reason", resolvedRow.reason || "—");
       if (options.submissionRecord) {
@@ -4883,7 +4892,7 @@
       tbody.innerHTML = attempts.map((row, index) => `
         <tr class="ui-data-row">
           <td>${escapeHtml(fmtDate(row?.submittedAt))}</td>
-          <td>${escapeHtml(row?.source === "practice" ? (row?.practiceLabel || row?.examId || "Practice") : (row?.examId || "Mock test"))}</td>
+          <td>${escapeHtml(row?.source === "practice" ? (row?.practiceLabel || row?.examId || "Practice") : (examIdLabel(row?.examId) || "Mock test"))}</td>
           <td>${escapeHtml(scoreText(row?.listeningTotal, row?.listeningBand, row?.listeningTotalQuestions || 40))}</td>
           <td>${escapeHtml(scoreText(row?.readingTotal, row?.readingBand, row?.readingTotalQuestions || 40))}</td>
           <td>${escapeHtml(row?.finalWritingBand === null || row?.finalWritingBand === undefined ? "—" : `Band ${bandText(row?.finalWritingBand)}`)}</td>

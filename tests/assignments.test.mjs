@@ -20,7 +20,7 @@ test("assignments show imported exams by title, never by internal id", () => {
   R.TESTS.byId["imp-reading-solo-66666666"] = { id: "imp-reading-solo-66666666", imported: true, title: "Solo Reading", skills: ["reading"], content: {} };
   const A = w.IELTS.Assignments;
   assert.equal(A.formatAssignmentTarget("imp-full-demo-55555555"), "Demo Full Exam");
-  assert.equal(A.formatAssignmentTarget("ielts5"), "IELTS Test 5");
+  assert.equal(A.formatAssignmentTarget("ielts5"), "IELTS Test 5 (005)");
   assert.match(A.formatAssignmentTarget("practice|reading|imp-reading-solo-66666666|full"), /^Solo Reading · reading practice$/);
   const options = A.getTestIdOptions();
   const labels = options.map((o) => o.label);

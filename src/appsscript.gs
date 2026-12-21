@@ -2739,6 +2739,36 @@ function queryAdminResultsSummary_(params) {
   if (limit > 0) rows = rows.slice(0, limit);
   return rows;
 }
+// Results for one student's own attempts (the history page). The page used to ask for EVERY result (action
+// "results": all submissions, each re-reading the Writing sheet), which always ran into the 6-minute limit. On
+// exam days those hung requests used up Google's limit on simultaneous runs and starved the writing queue.
+function normalizeResultMatchName_(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+function buildResultsForStudentRows_(rows) {
+  const wanted = {};
+  (Array.isArray(rows) ? rows : []).slice(0, 200).forEach(function (r) {
+    const name = normalizeResultMatchName_(r && (r.studentFullName || r.student_full_name));
+    if (name) wanted[name] = true;
+  });
+  if (!Object.keys(wanted).length) return [];
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const nameCol = getHeaderMap_(sh).studentFullName;
+  if (!nameCol) return [];
+  const names = sh.getRange(2, nameCol, sh.getLastRow() - 1, 1).getDisplayValues();
+  const matches = [];
+  for (let i = 0; i < names.length; i++) {
+    if (wanted[normalizeResultMatchName_(names[i][0])]) matches.push(i + 2);
+  }
+  primeWritingValuesMemo_(ss);
+  try {
+    return matches.slice(-300).map(function (rowNumber) { return buildStudentResultForSubmissionRow_(rowNumber); });
+  } finally {
+    clearWritingValuesMemo_();
+  }
+}
 function buildAdminResults_() {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const sh = ss.getSheetByName(SHEET_NAME);
@@ -4154,6 +4184,9 @@ function doPost(e) {
       }
     }
     const action = String((data && data.action) || (e && e.parameter && e.parameter.action) || "").trim();
+    if (action === "resultsForStudentRows") {
+      return jsonOutput({ ok: true, results: buildResultsForStudentRows_(data && data.rows) });
+    }
     if (action === "upsertAnswerKeyColumns") {
       return jsonOutput(upsertAnswerKeyColumns_(data || {}));
     }

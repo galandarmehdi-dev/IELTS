@@ -2870,8 +2870,10 @@ function ensureQueuedWritingProcessing_(delaySeconds) {
   if (!props.getProperty(WRITING_QUEUE_PENDING_KEY)) props.setProperty(WRITING_QUEUE_PENDING_KEY, String(Date.now()));
   const due = Number(props.getProperty(WRITING_QUEUE_DUE_KEY) || 0);
   const now = Date.now();
-  // A run is already due within the window (and is not a stale record from a run that never happened).
-  if (due && due <= now + delay * 1000 && due > now - WRITING_QUEUE_STALE_MS) return false;
+  // A run is already booked within the window. A due time more than 90 s in the past is not a booking: that
+  // run either started (it clears the record) or never happened. On 21 Dec 2026 a run that could not get the
+  // lock saw a due time minutes in the past, booked nothing, and the queue stood still until the watchdog.
+  if (due && due <= now + delay * 1000 && due > now - WRITING_QUEUE_TRIGGER_GRACE_MS) return false;
   scheduleQueuedWritingProcessing_(delay);
   return true;
 }
@@ -2916,6 +2918,8 @@ const WRITING_SAFETY_DELAY_SECONDS = 7 * 60;
 const WRITING_QUEUE_SOON_SECONDS = 20;
 const WRITING_QUEUE_DUE_KEY = "writing_queue_due_at";
 const WRITING_QUEUE_STALE_MS = 10 * 60 * 1000;
+// How late a time-driven trigger may fire and still count as the booked run.
+const WRITING_QUEUE_TRIGGER_GRACE_MS = 90 * 1000;
 const WRITING_GRADING_SLOT_KEY = "writing_grading_slot_v1";
 // Longer than one essay takes; if a run is killed, the slot frees itself after this.
 const WRITING_GRADING_SLOT_TTL_SECONDS = 4 * 60;
@@ -3242,8 +3246,8 @@ function hasUngradedWriting_() {
 function processQueuedWritingSubmissions_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
-    // Another run is busy; make sure a run follows instead of dropping the work.
-    try { ensureQueuedWritingProcessing_(60); } catch (e) {}
+    // Another run is busy (or was killed and its lock has not expired yet): always book a retry.
+    try { scheduleQueuedWritingProcessing_(60); } catch (e) {}
     return;
   }
   let holdsSlot = false;

@@ -38,8 +38,8 @@ function makeEnv(now = 1_000_000) {
   };
   vm.createContext(ctx);
   const code = [
-    "WRITING_QUEUE_DUE_KEY", "WRITING_QUEUE_STALE_MS", "WRITING_QUEUE_TRIGGER_GRACE_MS", "WRITING_GRADING_SLOT_KEY", "WRITING_GRADING_SLOT_TTL_SECONDS", "WRITING_QUEUE_PENDING_KEY", "WRITING_QUEUE_NEXT_SECONDS",
-  ].map(constLine).join("\n") + "\n" + ["deleteAllGradeTriggers_", "scheduleQueuedWritingProcessing_", "ensureQueuedWritingProcessing_", "tryAcquireGradingSlot_", "releaseGradingSlot_", "writingQueueWatchdog"].map(pick).join("\n");
+    "WRITING_QUEUE_DUE_KEY", "WRITING_QUEUE_STALE_MS", "WRITING_QUEUE_TRIGGER_GRACE_MS", "WRITING_GRADING_SLOTS_KEY", "WRITING_GRADING_SLOT_TTL_SECONDS", "WRITING_MAX_PARALLEL", "WRITING_MAX_PARALLEL_PROPERTY", "WRITING_QUEUE_PENDING_KEY", "WRITING_QUEUE_NEXT_SECONDS",
+  ].map(constLine).join("\n") + "\n" + ["deleteAllGradeTriggers_", "scheduleQueuedWritingProcessing_", "ensureQueuedWritingProcessing_", "writingMaxParallel_", "readGradingSlots_", "writeGradingSlots_", "claimGradingSlotLocked_", "tryAcquireGradingSlot_", "releaseGradingSlot_", "writingQueueWatchdog"].map(pick).join("\n");
   vm.runInContext(code + "\nthis.api = { ensureQueuedWritingProcessing_, scheduleQueuedWritingProcessing_, tryAcquireGradingSlot_, releaseGradingSlot_, writingQueueWatchdog };", ctx);
   return ctx;
 }
@@ -83,15 +83,29 @@ test("a due time minutes in the past is not a booking (21 Dec: the queue stood s
   assert.equal(env.api.ensureQueuedWritingProcessing_(20), false);
 });
 
-test("only one essay is graded at a time", () => {
+test("up to three essays are graded at once; a slot frees on release or when it expires", () => {
   const env = makeEnv();
-  assert.equal(env.api.tryAcquireGradingSlot_(), true);
-  assert.equal(env.api.tryAcquireGradingSlot_(), false, "second submission queues");
-  env.api.releaseGradingSlot_();
-  assert.equal(env.api.tryAcquireGradingSlot_(), true);
-  env.api.releaseGradingSlot_();
-  env.holdLock(); // the queue runner holds the script lock while grading
-  assert.equal(env.api.tryAcquireGradingSlot_(), false);
+  const { tryAcquireGradingSlot_: take, releaseGradingSlot_: free } = env.api;
+  assert.equal(take(101), true);
+  assert.equal(take(101), false, "the same essay is never graded twice at once");
+  assert.equal(take(102), true);
+  assert.equal(take(103), true);
+  assert.equal(take(104), false, "a fourth essay waits for the queue");
+  free(102);
+  assert.equal(take(104), true);
+  env.__now += 400 * 1000; // a killed run never releases; its slot expires
+  assert.equal(take(105), true);
+  env.holdLock(); // another run is choosing an essay right now
+  assert.equal(take(106), false);
+});
+
+test("the number of parallel graders can be lowered without a code change", () => {
+  const env = makeEnv();
+  env.props.set("writing_max_parallel", "1");
+  assert.equal(env.api.tryAcquireGradingSlot_(1), true);
+  assert.equal(env.api.tryAcquireGradingSlot_(2), false);
+  env.props.set("writing_max_parallel", "abc");
+  assert.equal(env.api.tryAcquireGradingSlot_(2), true, "an invalid value falls back to the default");
 });
 
 test("the watchdog books a queue run while essays are pending and none is booked, and stays idle otherwise", () => {

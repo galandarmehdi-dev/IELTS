@@ -224,6 +224,8 @@
   // shown as "IELTS Test 183"). Only the name changes; ids, keys, scores and storage keep the old number.
   // Keep in sync with BUILTIN_TEST_DISPLAY_NUMBERS in src/worker.mjs.
   const TEST_DISPLAY_NUMBERS = { 9: 183, 15: 184, 20: 161, 21: 162, 22: 214, 23: 213 };
+  // Built-in tests are ielts1-ielts23; imported exams are numbered after them (24, 25, ...).
+  const BUILTIN_TEST_COUNT = 23;
 
   function getTestDisplayNumber(internalNumber) {
     const n = Number(internalNumber);
@@ -231,19 +233,52 @@
     return TEST_DISPLAY_NUMBERS[n] || n;
   }
 
-  // Label for any exam id from saved results ("ielts9", "ielts-full-009", "ielts-practice-reading-009").
+  // The internal test number as a 3-digit code: the number in result exam ids ("ielts-full-030") and the
+  // Answer Key sheet. Built-in ielts9 -> "009"; imported exams use their testNumber (Test 154 -> "030").
+  function padTestCode(n) {
+    const v = Number(n);
+    return Number.isInteger(v) && v > 0 ? String(v).padStart(3, "0") : "";
+  }
+
+  function getTestCode(testId) {
+    const id = String(testId || "").trim();
+    const cfg = TESTS.byId[id];
+    if (cfg?.imported) return padTestCode(cfg.testNumber);
+    const m = id.match(/^ielts(\d+)$/i);
+    return m ? padTestCode(m[1]) : "";
+  }
+
+  function withCode(label, code) {
+    return code ? `${label} (${code})` : label;
+  }
+
+  function findImportedByNumber(n) {
+    const wanted = Number(n);
+    return Object.values(TESTS.byId).find((cfg) => cfg?.imported && Number(cfg.testNumber) === wanted && cfg.title) || null;
+  }
+
+  // Label for any exam id from saved results ("ielts9", "ielts-full-009", "ielts-full-030",
+  // "ielts-practice-reading-009"), with the code: "IELTS Test 183 (009)", "Test 154 (030)".
   function getExamIdLabel(examId) {
     const value = String(examId || "").trim();
+    if (/^imp-/i.test(value) && TESTS.byId[value]) return getTestLabel(value);
     const m = value.match(/(\d+)/);
-    return m ? `IELTS Test ${getTestDisplayNumber(m[1])}` : (value || "IELTS Test");
+    if (!m) return value || "IELTS Test";
+    const n = Number(m[1]);
+    const code = padTestCode(n);
+    const imported = n > BUILTIN_TEST_COUNT ? findImportedByNumber(n) : null;
+    if (imported) return withCode(imported.title, code);
+    if (n > BUILTIN_TEST_COUNT) return withCode("Imported exam", code);
+    return withCode(`IELTS Test ${getTestDisplayNumber(n)}`, code);
   }
 
   function getTestLabel(testId) {
     const cfg = getTestConfig(testId);
     if (!cfg) return "IELTS Test";
-    if (cfg.imported && cfg.title) return cfg.title;
+    const code = getTestCode(cfg.id);
+    if (cfg.imported && cfg.title) return withCode(cfg.title, code);
     const digits = String(cfg.id || testId || "").match(/(\d+)$/);
-    return digits ? `IELTS Test ${getTestDisplayNumber(digits[1])}` : String(cfg.id || "IELTS Test");
+    return digits ? withCode(`IELTS Test ${getTestDisplayNumber(digits[1])}`, code) : String(cfg.id || "IELTS Test");
   }
 
   function keysFor(testId) {
@@ -774,7 +809,7 @@
         id: cfg.id,
         testId: cfg.id,
         section,
-        label: cfg.imported && cfg.skills?.length === 1 ? cfg.title : `${getTestLabel(cfg.id)} ${SECTION_META[section]?.label || section}`,
+        label: cfg.imported && cfg.skills?.length === 1 ? withCode(cfg.title, getTestCode(cfg.id)) : `${getTestLabel(cfg.id)} ${SECTION_META[section]?.label || section}`,
         description: `Open only the ${SECTION_META[section]?.label?.toLowerCase() || section} part from ${getTestLabel(cfg.id)}.`,
         meta: [
           section === "listening" ? "Audio section only" : null,
@@ -1000,6 +1035,7 @@
     getTestLabel,
     getTestDisplayNumber,
     getExamIdLabel,
+    getTestCode,
     keysFor,
     getScopedKeys,
     getScopedReadingTestId,

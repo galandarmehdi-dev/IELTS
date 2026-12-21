@@ -2526,14 +2526,23 @@ async function handleAdminApi(request, env, ctx = null) {
     }
     if (!ownedRows.length) return json(200, { ok: true, results: [] });
 
+    // Ask the backend only for this student's own attempts. Asking for every result ("results") made Apps Script
+    // rebuild all submissions on each history-page visit and run into its 6-minute limit (21 Dec 2026).
     const backendUrl = new URL(env.ADMIN_BACKEND_URL);
-    backendUrl.searchParams.set("action", "results");
-    backendUrl.searchParams.set("t", String(Date.now()));
-
-    const signedBackendUrl = await buildSignedAppsScriptUrl(backendUrl.toString(), "GET", "", env);
+    const bodyText = JSON.stringify({ action: "resultsForStudentRows", rows: ownedRows.slice(0, 200) });
+    const signedBackendUrl = await buildSignedAppsScriptUrl(backendUrl.toString(), "POST", bodyText, env);
     const response = await fetch(signedBackendUrl, {
-      method: "GET",
-      headers: await filteredProxyHeaders(request, env, signedBackendUrl),
+      method: "POST",
+      headers: await buildAppsScriptHeaders(
+        new Request(request.url, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8", Accept: "application/json" },
+        }),
+        env,
+        signedBackendUrl,
+        bodyText
+      ),
+      body: bodyText,
     });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.ok !== true || !Array.isArray(data.results)) {

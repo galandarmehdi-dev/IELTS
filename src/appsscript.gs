@@ -1891,7 +1891,8 @@ function processNewWritingSubmission_(submissionRow) {
   if (cache.get(gradingKey)) {
     throw new Error("This submission is already being graded; it will be picked up again if that run fails.");
   }
-  cache.put(gradingKey, "1", 900);
+  // Expires soon after a killed run (6-minute limit) so the essay can be picked up again.
+  cache.put(gradingKey, "1", 7 * 60);
   let result;
   try {
     result = callOpenAIIELTS_(writingJson, row.examId || "");
@@ -2827,6 +2828,7 @@ function scheduleQueuedWritingProcessing_(delaySeconds) {
 function ensureQueuedWritingProcessing_(delaySeconds) {
   const delay = Math.max(5, Number(delaySeconds) || 5);
   const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty(WRITING_QUEUE_PENDING_KEY)) props.setProperty(WRITING_QUEUE_PENDING_KEY, String(Date.now()));
   const due = Number(props.getProperty(WRITING_QUEUE_DUE_KEY) || 0);
   const now = Date.now();
   // A run is already due within the window (and is not a stale record from a run that never happened).
@@ -2862,20 +2864,28 @@ function hasUngradedWritingInWindow_(ss, sh) {
 }
 // How many of the newest submission rows the background queue looks at.
 const WRITING_QUEUE_WINDOW = 40;
-// Grading attempts per background run (each Claude call can take a minute or more).
-const WRITING_QUEUE_MAX_ATTEMPTS = 3;
+
 // Safety trigger set before grading during submit. If the submit request is cut off
 // (6-minute Apps Script limit) the catch block never runs, so this one catches it.
 const WRITING_SAFETY_DELAY_SECONDS = 7 * 60;
 // Delay before the queue picks up an essay that could not be graded at once (another one was being graded).
 const WRITING_QUEUE_SOON_SECONDS = 20;
-// Stop starting new essays after this long in one queue run (Apps Script ends a run at 6 minutes).
-const WRITING_QUEUE_RUN_BUDGET_MS = 210 * 1000;
 const WRITING_QUEUE_DUE_KEY = "writing_queue_due_at";
 const WRITING_QUEUE_STALE_MS = 10 * 60 * 1000;
 const WRITING_GRADING_SLOT_KEY = "writing_grading_slot_v1";
 // Longer than one essay takes; if a run is killed, the slot frees itself after this.
 const WRITING_GRADING_SLOT_TTL_SECONDS = 4 * 60;
+// One essay per queue run. The next run starts this soon after an essay is graded...
+const WRITING_QUEUE_NEXT_SECONDS = 15;
+// ...and a run is always booked this far ahead before grading starts, in case the run is killed.
+const WRITING_QUEUE_RESUME_SECONDS = 7 * 60;
+// Set when an essay is queued; cleared when the queue is empty. The watchdog only acts while it is set.
+const WRITING_QUEUE_PENDING_KEY = "writing_queue_pending_since";
+const WRITING_QUEUE_FAILED_PREFIX = "writing_queue_failed:";
+const WRITING_QUEUE_FAILED_TTL_SECONDS = 15 * 60;
+const WRITING_QUEUE_ATTEMPTS_PREFIX = "writing_queue_starts:";
+// Starts allowed per essay within 30 minutes before the queue moves on (the 5-minute retry picks it up later).
+const WRITING_QUEUE_MAX_STARTS = 2;
 /**
  * Manually runnable from the Apps Script editor Run dropdown.
  * Re-grades up to 10 submissions that have real writing content but whose
@@ -3188,17 +3198,21 @@ function hasUngradedWriting_() {
 }
 function processQueuedWritingSubmissions_() {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) {
+  if (!lock.tryLock(10000)) {
     // Another run is busy; make sure a run follows instead of dropping the work.
     try { ensureQueuedWritingProcessing_(60); } catch (e) {}
     return;
   }
-  const started = Date.now();
   let holdsSlot = false;
+  const props = PropertiesService.getScriptProperties();
   try {
-    // This run is happening now: clear the "due" record and the fired trigger.
-    try { PropertiesService.getScriptProperties().deleteProperty(WRITING_QUEUE_DUE_KEY); } catch (e) {}
+    // This run is happening now: clear the "due" record and the fired trigger, then book the next run
+    // BEFORE grading. Apps Script kills a run at 6 minutes; on 21 Dec 2026 a run grading several essays
+    // was killed mid-way and nothing ran again, leaving 11 essays ungraded. One essay per run, and a run
+    // already booked, means a killed run costs one essay's delay, never the whole queue.
+    try { props.deleteProperty(WRITING_QUEUE_DUE_KEY); } catch (e) {}
     deleteAllGradeTriggers_();
+    scheduleQueuedWritingProcessing_(WRITING_QUEUE_RESUME_SECONDS);
     // A submit request is grading an essay right now: come back shortly rather than grade two at once.
     const cache = CacheService.getScriptCache();
     if (cache.get(WRITING_GRADING_SLOT_KEY)) {
@@ -3210,49 +3224,68 @@ function processQueuedWritingSubmissions_() {
     const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
     const sh = ss.getSheetByName(SHEET_NAME);
     if (!sh || sh.getLastRow() < 2) return;
-    // Only the newest rows, newest first, so old essays that keep failing
-    // can never block today's submissions.
+    // Only the newest rows, newest first, so old essays that keep failing can never block today's
+    // submissions. An essay that just failed is skipped for a while so it cannot block the others.
     const rows = getAllSubmissionRowObjects_(sh).slice(-WRITING_QUEUE_WINDOW);
-    let attempts = 0;
-    let remaining = 0;
-    let failed = 0;
+    const pending = [];
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
       const writingJson = row.writing_json || "";
-      if (
-        !writingJson ||
-        !hasRealWritingContent_(writingJson) ||
-        isSubmissionAlreadyGraded_(ss, row.rowNumber)
-      )
-        continue;
-      if (attempts >= WRITING_QUEUE_MAX_ATTEMPTS || Date.now() - started > WRITING_QUEUE_RUN_BUDGET_MS) {
-        remaining++;
-        continue;
-      }
-      attempts++;
-      try {
-        cache.put(WRITING_GRADING_SLOT_KEY, "queue", WRITING_GRADING_SLOT_TTL_SECONDS);
-        tryGradeSubmissionNow_(row.rowNumber);
-        // Report emails are sent centrally by the Worker (Resend).
-        Utilities.sleep(1200);
-      } catch (err) {
-        failed++;
-        logSystem_("QueuedWriting", "Queued grading failed", {
-          row: row.rowNumber,
-          error: String(err),
-        });
-      }
+      if (!writingJson || !hasRealWritingContent_(writingJson) || isSubmissionAlreadyGraded_(ss, row.rowNumber)) continue;
+      pending.push(row);
     }
-    // More waiting (including essays submitted while this run was busy): come back in a minute.
-    // Only failures: back off to 5 minutes.
-    if (remaining > 0 || hasUngradedWritingInWindow_(ss, sh) && failed === 0) scheduleQueuedWritingProcessing_(60);
-    else if (failed > 0) scheduleQueuedWritingProcessing_(5 * 60);
+    // Skip an essay that just failed, or that has already been started twice without finishing (a run
+    // killed at 6 minutes never reaches the catch block), so one slow essay cannot block the queue.
+    const attemptsOf = (row) => Number(cache.get(WRITING_QUEUE_ATTEMPTS_PREFIX + row.rowNumber) || 0);
+    const next = pending.find((row) => !cache.get(WRITING_QUEUE_FAILED_PREFIX + row.rowNumber) && attemptsOf(row) < WRITING_QUEUE_MAX_STARTS);
+    if (next) cache.put(WRITING_QUEUE_ATTEMPTS_PREFIX + next.rowNumber, String(attemptsOf(next) + 1), WRITING_QUEUE_FAILED_TTL_SECONDS * 2);
+    if (!next) {
+      if (!pending.length) {
+        // Nothing left: no follow-up run, and the watchdog can stand down.
+        deleteAllGradeTriggers_();
+        try { props.deleteProperty(WRITING_QUEUE_PENDING_KEY); } catch (e) {}
+      } else {
+        logSystem_("QueuedWriting", "Only essays that failed or timed out are left; retrying in 5 minutes", { rows: pending.map((r) => r.rowNumber) });
+        scheduleQueuedWritingProcessing_(5 * 60); // only recently failed essays left: try them again later
+      }
+      return;
+    }
+    let failed = false;
+    try {
+      tryGradeSubmissionNow_(next.rowNumber);
+      if (!isSubmissionAlreadyGraded_(ss, next.rowNumber)) throw new Error("No writing band was saved.");
+    } catch (err) {
+      failed = true;
+      cache.put(WRITING_QUEUE_FAILED_PREFIX + next.rowNumber, "1", WRITING_QUEUE_FAILED_TTL_SECONDS);
+      logSystem_("QueuedWriting", "Queued grading failed", { row: next.rowNumber, error: String(err) });
+    }
+    // Next essay right away if more are waiting; otherwise the booked safety run just finds nothing to do.
+    const moreWaiting = pending.length > 1 || failed;
+    scheduleQueuedWritingProcessing_(moreWaiting ? WRITING_QUEUE_NEXT_SECONDS : WRITING_QUEUE_RESUME_SECONDS);
+    if (!moreWaiting) {
+      deleteAllGradeTriggers_();
+      try { props.deleteProperty(WRITING_QUEUE_PENDING_KEY); } catch (e) {}
+    }
   } finally {
     if (holdsSlot) releaseGradingSlot_();
     try {
       lock.releaseLock();
     } catch (e) {}
   }
+}
+// Time-driven every 5 minutes (install once with installWritingQueueWatchdog). Cheap: reads two script
+// properties. If essays were queued and no queue run is booked, it books one, so the queue can never stall.
+function writingQueueWatchdog() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty(WRITING_QUEUE_PENDING_KEY)) return;
+  ensureQueuedWritingProcessing_(WRITING_QUEUE_NEXT_SECONDS);
+}
+// Run once from the Apps Script editor. Safe to run again: it keeps a single watchdog trigger.
+function installWritingQueueWatchdog() {
+  const existing = ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === "writingQueueWatchdog");
+  existing.slice(1).forEach((t) => ScriptApp.deleteTrigger(t));
+  if (!existing.length) ScriptApp.newTrigger("writingQueueWatchdog").timeBased().everyMinutes(5).create();
+  Logger.log("Writing queue watchdog installed (every 5 minutes).");
 }
 
 /*********************** ASSIGNMENTS BACKEND ************************/

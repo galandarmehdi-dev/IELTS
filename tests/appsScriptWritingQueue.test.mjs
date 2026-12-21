@@ -38,9 +38,9 @@ function makeEnv(now = 1_000_000) {
   };
   vm.createContext(ctx);
   const code = [
-    "WRITING_QUEUE_DUE_KEY", "WRITING_QUEUE_STALE_MS", "WRITING_GRADING_SLOT_KEY", "WRITING_GRADING_SLOT_TTL_SECONDS",
-  ].map(constLine).join("\n") + "\n" + ["deleteAllGradeTriggers_", "scheduleQueuedWritingProcessing_", "ensureQueuedWritingProcessing_", "tryAcquireGradingSlot_", "releaseGradingSlot_"].map(pick).join("\n");
-  vm.runInContext(code + "\nthis.api = { ensureQueuedWritingProcessing_, scheduleQueuedWritingProcessing_, tryAcquireGradingSlot_, releaseGradingSlot_ };", ctx);
+    "WRITING_QUEUE_DUE_KEY", "WRITING_QUEUE_STALE_MS", "WRITING_GRADING_SLOT_KEY", "WRITING_GRADING_SLOT_TTL_SECONDS", "WRITING_QUEUE_PENDING_KEY", "WRITING_QUEUE_NEXT_SECONDS",
+  ].map(constLine).join("\n") + "\n" + ["deleteAllGradeTriggers_", "scheduleQueuedWritingProcessing_", "ensureQueuedWritingProcessing_", "tryAcquireGradingSlot_", "releaseGradingSlot_", "writingQueueWatchdog"].map(pick).join("\n");
+  vm.runInContext(code + "\nthis.api = { ensureQueuedWritingProcessing_, scheduleQueuedWritingProcessing_, tryAcquireGradingSlot_, releaseGradingSlot_, writingQueueWatchdog };", ctx);
   return ctx;
 }
 
@@ -81,4 +81,16 @@ test("only one essay is graded at a time", () => {
   env.api.releaseGradingSlot_();
   env.holdLock(); // the queue runner holds the script lock while grading
   assert.equal(env.api.tryAcquireGradingSlot_(), false);
+});
+
+test("the watchdog books a queue run while essays are pending and none is booked, and stays idle otherwise", () => {
+  const env = makeEnv();
+  env.api.writingQueueWatchdog();
+  assert.equal(env.triggers.length, 0, "nothing pending: no run");
+  env.api.ensureQueuedWritingProcessing_(20); // an essay is queued
+  env.triggers.splice(0); // the booked run was lost (e.g. a killed run deleted it)
+  env.props.delete("writing_queue_due_at");
+  env.__now += 5 * 60 * 1000;
+  env.api.writingQueueWatchdog();
+  assert.equal(env.triggers.length, 1, "watchdog rebooked the queue");
 });

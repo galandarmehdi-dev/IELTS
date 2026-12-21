@@ -38,7 +38,7 @@ function makeEnv(now = 1_000_000) {
   };
   vm.createContext(ctx);
   const code = [
-    "WRITING_QUEUE_DUE_KEY", "WRITING_QUEUE_STALE_MS", "WRITING_GRADING_SLOT_KEY", "WRITING_GRADING_SLOT_TTL_SECONDS", "WRITING_QUEUE_PENDING_KEY", "WRITING_QUEUE_NEXT_SECONDS",
+    "WRITING_QUEUE_DUE_KEY", "WRITING_QUEUE_STALE_MS", "WRITING_QUEUE_TRIGGER_GRACE_MS", "WRITING_GRADING_SLOT_KEY", "WRITING_GRADING_SLOT_TTL_SECONDS", "WRITING_QUEUE_PENDING_KEY", "WRITING_QUEUE_NEXT_SECONDS",
   ].map(constLine).join("\n") + "\n" + ["deleteAllGradeTriggers_", "scheduleQueuedWritingProcessing_", "ensureQueuedWritingProcessing_", "tryAcquireGradingSlot_", "releaseGradingSlot_", "writingQueueWatchdog"].map(pick).join("\n");
   vm.runInContext(code + "\nthis.api = { ensureQueuedWritingProcessing_, scheduleQueuedWritingProcessing_, tryAcquireGradingSlot_, releaseGradingSlot_, writingQueueWatchdog };", ctx);
   return ctx;
@@ -70,6 +70,17 @@ test("a stale due record (run that never happened) is replaced", () => {
   env.api.ensureQueuedWritingProcessing_(20);
   env.__now += 15 * 60 * 1000;
   assert.equal(env.api.ensureQueuedWritingProcessing_(20), true);
+});
+
+test("a due time minutes in the past is not a booking (21 Dec: the queue stood still)", () => {
+  const env = makeEnv();
+  env.api.ensureQueuedWritingProcessing_(20);
+  env.__now += 20 * 1000 + 5 * 60 * 1000; // the booked run should have happened 5 minutes ago
+  assert.equal(env.api.ensureQueuedWritingProcessing_(60), true);
+  env.__now += 30 * 1000; // a fresh booking that is only late by trigger latency still counts
+  env.api.ensureQueuedWritingProcessing_(20);
+  env.__now += 25 * 1000;
+  assert.equal(env.api.ensureQueuedWritingProcessing_(20), false);
 });
 
 test("only one essay is graded at a time", () => {

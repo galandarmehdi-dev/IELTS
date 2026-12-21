@@ -548,11 +548,22 @@ function getSubmissionSheet_(ss) {
   ensureSubmissionHeader_(sh);
   return sh;
 }
-function getAllSubmissionRowObjects_(sheet) {
-  if (!sheet || sheet.getLastRow() < 2) return [];
+// Reads the submission rows in ONE spreadsheet call. It used to read row by row (about five calls per row);
+// at 868 rows that was over 4,000 calls per scan, which took minutes and on 21 Dec 2026 pushed every queue
+// run past Apps Script's 6-minute limit before it reached an essay. `limit` reads only the newest N rows.
+function getAllSubmissionRowObjects_(sheet, limit) {
+  if (!sheet) return [];
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const headerMap = getHeaderMap_(sheet);
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const available = lastRow - 1;
+  const count = Number(limit) > 0 ? Math.min(Number(limit), available) : available;
+  const firstRow = lastRow - count + 1;
+  const values = sheet.getRange(firstRow, 1, count, lastCol).getDisplayValues();
   const rows = [];
-  for (let rowNumber = 2; rowNumber <= sheet.getLastRow(); rowNumber++) {
-    const row = getSubmissionRowObject_(sheet, rowNumber);
+  for (let i = 0; i < values.length; i++) {
+    const row = submissionRowFromValues_(headerMap, values[i], firstRow + i);
     if (
       !String(row.submittedAt || "").trim() &&
       !String(row.studentFullName || "").trim() &&
@@ -566,23 +577,30 @@ function getAllSubmissionRowObjects_(sheet) {
   }
   return rows;
 }
-function getSubmissionRowObject_(sheet, rowNumber) {
-  const row = getRowObject_(sheet, rowNumber);
+function submissionRowFromValues_(headerMap, values, rowNumber) {
+  const get = function (header) {
+    return headerMap[header] ? values[headerMap[header] - 1] || "" : "";
+  };
   return {
     rowNumber: rowNumber,
-    submittedAt: row.submittedAt || "",
-    studentFullName: row.studentFullName || "",
-    examId: row.examId || "ielts-full-001",
-    reason: row.reason || "",
-    organizationId: normalizeOrganizationId_(row.organizationId || ""),
-    listening_json: row.listening_json || "",
-    reading_json: row.reading_json || "",
-    writing_json: row.writing_json || "",
-    studentIdCode: row.studentIdCode || "",
-    classroom: row.classroom || "",
-    canonicalStudentName: row.canonicalStudentName || "",
-    officialEmail: normalizeEmail_(row.officialEmail || ""),
+    submittedAt: get("submittedAt"),
+    studentFullName: get("studentFullName"),
+    examId: get("examId") || "ielts-full-001",
+    reason: get("reason"),
+    organizationId: normalizeOrganizationId_(get("organizationId")),
+    listening_json: get("listening_json"),
+    reading_json: get("reading_json"),
+    writing_json: get("writing_json"),
+    studentIdCode: get("studentIdCode"),
+    classroom: get("classroom"),
+    canonicalStudentName: get("canonicalStudentName"),
+    officialEmail: normalizeEmail_(get("officialEmail")),
   };
+}
+function getSubmissionRowObject_(sheet, rowNumber) {
+  const headerMap = getHeaderMap_(sheet);
+  const values = sheet.getRange(rowNumber, 1, 1, Math.max(sheet.getLastColumn(), 1)).getDisplayValues()[0];
+  return submissionRowFromValues_(headerMap, values, rowNumber);
 }
 function appendSubmissionRow_(sheet, rowObject) {
   return appendRowObject_(
@@ -646,24 +664,27 @@ function appendObjectiveResultRow_(sheet, rowObject) {
     getObjectiveResultsHeaders_(),
   );
 }
+// Reads only the columns being matched (not the large answer JSON columns), in one call.
 function findRowByFields_(sheet, fields) {
   if (!sheet || sheet.getLastRow() < 2) return 0;
   const headerMap = getHeaderMap_(sheet);
+  const keys = Object.keys(fields || {});
+  if (!keys.length) return 0;
+  const columns = [];
+  for (var k = 0; k < keys.length; k++) {
+    if (!headerMap[keys[k]]) return 0; // a field the sheet has no column for can never match
+    columns.push(headerMap[keys[k]]);
+  }
+  const firstCol = Math.min.apply(null, columns);
+  const lastCol = Math.max.apply(null, columns);
   const rows = sheet
-    .getRange(2, 1, sheet.getLastRow() - 1, Math.max(sheet.getLastColumn(), 1))
+    .getRange(2, firstCol, sheet.getLastRow() - 1, lastCol - firstCol + 1)
     .getDisplayValues();
   for (var i = rows.length - 1; i >= 0; i--) {
     var matches = true;
-    Object.keys(fields || {}).forEach(function (key) {
-      if (!matches) return;
-      var columnIndex = headerMap[key];
-      if (!columnIndex) {
-        matches = false;
-        return;
-      }
-      if (String(rows[i][columnIndex - 1] || "") !== String(fields[key] || ""))
-        matches = false;
-    });
+    for (var j = 0; j < keys.length && matches; j++) {
+      if (String(rows[i][headerMap[keys[j]] - firstCol] || "") !== String(fields[keys[j]] || "")) matches = false;
+    }
     if (matches) return i + 2;
   }
   return 0;
@@ -1796,6 +1817,18 @@ function getOrCreateWritingSheet_(ss) {
   sh.setColumnWidth(8, 200);
   return sh;
 }
+// Set by scans that check many essays (primeWritingValuesMemo_), so the Writing sheet (too big for
+// CacheService, whose limit is 100 KB) is read once per scan instead of once per essay. Cleared before grading.
+let WRITING_VALUES_MEMO_ = null;
+function primeWritingValuesMemo_(ss) {
+  WRITING_VALUES_MEMO_ = null;
+  const writingSheet = ss.getSheetByName(WRITING_SHEET_NAME);
+  if (!writingSheet || writingSheet.getLastRow() <= 1) { WRITING_VALUES_MEMO_ = [[]]; return; }
+  WRITING_VALUES_MEMO_ = writingSheet.getRange(1, 1, writingSheet.getLastRow(), 7).getDisplayValues();
+}
+function clearWritingValuesMemo_() {
+  WRITING_VALUES_MEMO_ = null;
+}
 function findWritingBlockGlobal_(ss, studentName, task1Text, task2Text) {
   const empty = {
     task1Band: "", task1Breakdown: "", task1Feedback: "",
@@ -1808,7 +1841,8 @@ function findWritingBlockGlobal_(ss, studentName, task1Text, task2Text) {
   const CACHE_KEY = "writing_sheet_rows_v1";
   let writingValues = null;
   const cached = cache.get(CACHE_KEY);
-  if (cached) {
+  if (WRITING_VALUES_MEMO_) writingValues = WRITING_VALUES_MEMO_;
+  if (!writingValues && cached) {
     try { writingValues = JSON.parse(cached); } catch (e) { writingValues = null; }
   }
   if (!writingValues) {
@@ -1846,11 +1880,15 @@ function findWritingBlockGlobal_(ss, studentName, task1Text, task2Text) {
   }
   return best || empty;
 }
-function isSubmissionAlreadyGraded_(ss, submissionRow) {
+// rowObject (optional): the submission row already read, so a scan over many rows does not re-read each one.
+function isSubmissionAlreadyGraded_(ss, submissionRow, rowObject) {
   const src = ss.getSheetByName(SHEET_NAME);
-  const writingSheet = ss.getSheetByName(WRITING_SHEET_NAME);
-  if (!src || !writingSheet || writingSheet.getLastRow() <= 1) return false;
-  const row = getSubmissionRowObject_(src, submissionRow);
+  if (!src) return false;
+  if (!WRITING_VALUES_MEMO_) {
+    const writingSheet = ss.getSheetByName(WRITING_SHEET_NAME);
+    if (!writingSheet || writingSheet.getLastRow() <= 1) return false;
+  }
+  const row = rowObject && rowObject.rowNumber === submissionRow ? rowObject : getSubmissionRowObject_(src, submissionRow);
   const studentFullName = row.studentFullName || "";
   const writingJson = row.writing_json || "";
   if (!writingJson) return false;
@@ -1995,6 +2033,7 @@ function processNewWritingSubmission_(submissionRow) {
     .setVerticalAlignment("top");
   SpreadsheetApp.flush();
   try { CacheService.getScriptCache().remove("writing_sheet_rows_v1"); } catch (e) {}
+  clearWritingValuesMemo_();
   return {
     task1Band: bandCell_(t1.overall),
     task1Breakdown: t1Breakdown,
@@ -2855,12 +2894,17 @@ function releaseGradingSlot_() {
   try { CacheService.getScriptCache().remove(WRITING_GRADING_SLOT_KEY); } catch (e) {}
 }
 function hasUngradedWritingInWindow_(ss, sh) {
-  const rows = getAllSubmissionRowObjects_(sh).slice(-WRITING_QUEUE_WINDOW);
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const writingJson = rows[i].writing_json || "";
-    if (writingJson && hasRealWritingContent_(writingJson) && !isSubmissionAlreadyGraded_(ss, rows[i].rowNumber)) return true;
+  const rows = getAllSubmissionRowObjects_(sh, WRITING_QUEUE_WINDOW);
+  primeWritingValuesMemo_(ss);
+  try {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const writingJson = rows[i].writing_json || "";
+      if (writingJson && hasRealWritingContent_(writingJson) && !isSubmissionAlreadyGraded_(ss, rows[i].rowNumber, rows[i])) return true;
+    }
+    return false;
+  } finally {
+    clearWritingValuesMemo_();
   }
-  return false;
 }
 // How many of the newest submission rows the background queue looks at.
 const WRITING_QUEUE_WINDOW = 40;
@@ -2908,7 +2952,7 @@ function reGradeUngradedSubmissions() {
     const row = rows[i];
     const writingJson = row.writing_json || "";
     if (!writingJson || !hasRealWritingContent_(writingJson)) continue;
-    if (isSubmissionAlreadyGraded_(ss, row.rowNumber)) {
+    if (isSubmissionAlreadyGraded_(ss, row.rowNumber, row)) {
       skipped++;
       continue;
     }
@@ -2991,9 +3035,8 @@ function reGradeRecentUngraded() {
     Logger.log("No submissions found.");
     return;
   }
-  const allRows = getAllSubmissionRowObjects_(sh);
-  // Take only the most recent RECENT_COUNT rows (last in sheet = most recent)
-  const recentRows = allRows.slice(-RECENT_COUNT);
+  // Only the most recent RECENT_COUNT rows (last in sheet = most recent), read in one call.
+  const recentRows = getAllSubmissionRowObjects_(sh, RECENT_COUNT);
   let processed = 0;
   let skipped = 0;
   let noWriting = 0;
@@ -3005,7 +3048,7 @@ function reGradeRecentUngraded() {
       noWriting++;
       continue;
     }
-    if (isSubmissionAlreadyGraded_(ss, row.rowNumber)) {
+    if (isSubmissionAlreadyGraded_(ss, row.rowNumber, row)) {
       skipped++;
       continue;
     }
@@ -3190,7 +3233,7 @@ function hasUngradedWriting_() {
     if (
       writingJson &&
       hasRealWritingContent_(writingJson) &&
-      !isSubmissionAlreadyGraded_(ss, row.rowNumber)
+      !isSubmissionAlreadyGraded_(ss, row.rowNumber, row)
     )
       return true;
   }
@@ -3226,14 +3269,16 @@ function processQueuedWritingSubmissions_() {
     if (!sh || sh.getLastRow() < 2) return;
     // Only the newest rows, newest first, so old essays that keep failing can never block today's
     // submissions. An essay that just failed is skipped for a while so it cannot block the others.
-    const rows = getAllSubmissionRowObjects_(sh).slice(-WRITING_QUEUE_WINDOW);
+    const rows = getAllSubmissionRowObjects_(sh, WRITING_QUEUE_WINDOW);
     const pending = [];
+    primeWritingValuesMemo_(ss);
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
       const writingJson = row.writing_json || "";
-      if (!writingJson || !hasRealWritingContent_(writingJson) || isSubmissionAlreadyGraded_(ss, row.rowNumber)) continue;
+      if (!writingJson || !hasRealWritingContent_(writingJson) || isSubmissionAlreadyGraded_(ss, row.rowNumber, row)) continue;
       pending.push(row);
     }
+    clearWritingValuesMemo_();
     // Skip an essay that just failed, or that has already been started twice without finishing (a run
     // killed at 6 minutes never reaches the catch block), so one slow essay cannot block the queue.
     const attemptsOf = (row) => Number(cache.get(WRITING_QUEUE_ATTEMPTS_PREFIX + row.rowNumber) || 0);

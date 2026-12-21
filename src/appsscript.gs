@@ -1906,6 +1906,21 @@ function isSubmissionAlreadyGraded_(ss, submissionRow, rowObject) {
   );
   return String(found.finalWritingBand || "").trim() !== "";
 }
+// Writes one essay's 4-row block in a single call under the script lock. Up to WRITING_MAX_PARALLEL essays are
+// graded at once, and four separate appendRow calls from two essays finishing together could interleave.
+function writeWritingBlock_(writingSheet, rows) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(60000);
+  try {
+    const first = writingSheet.getLastRow() + 1;
+    const needed = first + rows.length - 1 - writingSheet.getMaxRows();
+    if (needed > 0) writingSheet.insertRowsAfter(writingSheet.getMaxRows(), needed + 40);
+    writingSheet.getRange(first, 1, rows.length, rows[0].length).setValues(rows).setWrap(true).setVerticalAlignment("top");
+    SpreadsheetApp.flush();
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
 function processNewWritingSubmission_(submissionRow) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const src = ss.getSheetByName(SHEET_NAME);
@@ -1990,47 +2005,14 @@ function processNewWritingSubmission_(submissionRow) {
     ((result.band7_advice || []).join("\n• ") || "") +
     "\n\nBand 8 Advice:\n• " +
     ((result.band8_advice || []).join("\n• ") || "");
-  writingSheet.appendRow([
-    studentFullName,
-    "Name",
-    "",
-    "",
-    "",
-    "",
-    normalizeOrganizationId_(row.organizationId || ""),
+  const orgId = normalizeOrganizationId_(row.organizationId || "");
+  writeWritingBlock_(writingSheet, [
+    [studentFullName, "Name", "", "", "", "", orgId, ""],
+    [task1Text, row.examId || "", "Task 1", bandCell_(t1.overall), t1Breakdown, t1Feedback, orgId, ""],
+    [task2Text, row.examId || "", "Task 2", bandCell_(t2.overall), t2Breakdown, t2Feedback, orgId, ""],
+    ["Overall Writing", row.examId || "", "Overall", bandCell_(result.final_writing_band), "", overallFeedback, orgId,
+      result.grading ? JSON.stringify(result.grading).slice(0, 45000) : ""],
   ]);
-  writingSheet.appendRow([
-    task1Text,
-    row.examId || "",
-    "Task 1",
-    bandCell_(t1.overall),
-    t1Breakdown,
-    t1Feedback,
-    normalizeOrganizationId_(row.organizationId || ""),
-  ]);
-  writingSheet.appendRow([
-    task2Text,
-    row.examId || "",
-    "Task 2",
-    bandCell_(t2.overall),
-    t2Breakdown,
-    t2Feedback,
-    normalizeOrganizationId_(row.organizationId || ""),
-  ]);
-  writingSheet.appendRow([
-    "Overall Writing",
-    row.examId || "",
-    "Overall",
-    bandCell_(result.final_writing_band),
-    "",
-    overallFeedback,
-    normalizeOrganizationId_(row.organizationId || ""),
-    result.grading ? JSON.stringify(result.grading).slice(0, 45000) : "",
-  ]);
-  writingSheet
-    .getRange(Math.max(1, writingSheet.getLastRow() - 3), 1, 4, 8)
-    .setWrap(true)
-    .setVerticalAlignment("top");
   SpreadsheetApp.flush();
   try { CacheService.getScriptCache().remove("writing_sheet_rows_v1"); } catch (e) {}
   clearWritingValuesMemo_();
@@ -2877,23 +2859,53 @@ function ensureQueuedWritingProcessing_(delaySeconds) {
   scheduleQueuedWritingProcessing_(delay);
   return true;
 }
-// One essay is graded at a time. Each grading takes 40-135 s; when a whole class auto-submits at the same
-// moment, grading them all inside the submit requests exhausted Google's limit on simultaneous executions
-// ("Too many simultaneous invocations: Spreadsheets") and the essays were left ungraded.
-function tryAcquireGradingSlot_() {
+// Up to WRITING_MAX_PARALLEL essays are graded at once (each takes 1-3 minutes). On 18 Dec 2026 grading a whole
+// class at once hit "Too many simultaneous invocations: Spreadsheets"; most of that load was the row-by-row sheet
+// reads fixed on 21 Dec, so a small fixed number of parallel graders is safe. The slots are a map
+// {row: expiresAtMs} in the script cache; a killed run's slot frees itself when it expires.
+function writingMaxParallel_() {
+  const v = Number(PropertiesService.getScriptProperties().getProperty(WRITING_MAX_PARALLEL_PROPERTY) || 0);
+  return v >= 1 && v <= 6 ? Math.floor(v) : WRITING_MAX_PARALLEL;
+}
+function readGradingSlots_(cache) {
+  let slots = {};
+  try { slots = JSON.parse(cache.get(WRITING_GRADING_SLOTS_KEY) || "{}") || {}; } catch (e) { slots = {}; }
+  const now = Date.now();
+  Object.keys(slots).forEach(function (k) { if (!(Number(slots[k]) > now)) delete slots[k]; });
+  return slots;
+}
+function writeGradingSlots_(cache, slots) {
+  cache.put(WRITING_GRADING_SLOTS_KEY, JSON.stringify(slots), WRITING_GRADING_SLOT_TTL_SECONDS);
+}
+// Caller must hold the script lock.
+function claimGradingSlotLocked_(cache, rowNumber) {
+  const slots = readGradingSlots_(cache);
+  if (slots[rowNumber] || Object.keys(slots).length >= writingMaxParallel_()) return false;
+  slots[rowNumber] = Date.now() + WRITING_GRADING_SLOT_TTL_SECONDS * 1000;
+  writeGradingSlots_(cache, slots);
+  return true;
+}
+function tryAcquireGradingSlot_(rowNumber) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(2000)) return false; // the queue runner holds the lock while it grades
+  if (!lock.tryLock(5000)) return false;
   try {
-    const cache = CacheService.getScriptCache();
-    if (cache.get(WRITING_GRADING_SLOT_KEY)) return false;
-    cache.put(WRITING_GRADING_SLOT_KEY, String(Date.now()), WRITING_GRADING_SLOT_TTL_SECONDS);
-    return true;
+    return claimGradingSlotLocked_(CacheService.getScriptCache(), rowNumber);
   } finally {
     try { lock.releaseLock(); } catch (e) {}
   }
 }
-function releaseGradingSlot_() {
-  try { CacheService.getScriptCache().remove(WRITING_GRADING_SLOT_KEY); } catch (e) {}
+function releaseGradingSlot_(rowNumber) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return; // the slot expires on its own
+  try {
+    const cache = CacheService.getScriptCache();
+    const slots = readGradingSlots_(cache);
+    delete slots[rowNumber];
+    writeGradingSlots_(cache, slots);
+  } catch (e) {
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
 }
 function hasUngradedWritingInWindow_(ss, sh) {
   const rows = getAllSubmissionRowObjects_(sh, WRITING_QUEUE_WINDOW);
@@ -2920,9 +2932,12 @@ const WRITING_QUEUE_DUE_KEY = "writing_queue_due_at";
 const WRITING_QUEUE_STALE_MS = 10 * 60 * 1000;
 // How late a time-driven trigger may fire and still count as the booked run.
 const WRITING_QUEUE_TRIGGER_GRACE_MS = 90 * 1000;
-const WRITING_GRADING_SLOT_KEY = "writing_grading_slot_v1";
-// Longer than one essay takes; if a run is killed, the slot frees itself after this.
-const WRITING_GRADING_SLOT_TTL_SECONDS = 4 * 60;
+const WRITING_GRADING_SLOTS_KEY = "writing_grading_slots_v2";
+// Longer than any run can live (6 minutes); if a run is killed, its slot frees itself after this.
+const WRITING_GRADING_SLOT_TTL_SECONDS = 390;
+// Essays graded at the same time. Override without a code change: Script Property writing_max_parallel (1-6).
+const WRITING_MAX_PARALLEL = 3;
+const WRITING_MAX_PARALLEL_PROPERTY = "writing_max_parallel";
 // One essay per queue run. The next run starts this soon after an essay is graded...
 const WRITING_QUEUE_NEXT_SECONDS = 15;
 // ...and a run is always booked this far ahead before grading starts, in case the run is killed.
@@ -3243,36 +3258,31 @@ function hasUngradedWriting_() {
   }
   return false;
 }
+// Each run grades one essay. Up to WRITING_MAX_PARALLEL runs grade at the same time: a run that claims an essay
+// books another run in 15 s while more essays wait and a slot is free, so a class is graded in parallel.
+// The script lock is held only while choosing an essay (a few seconds), never while grading.
 function processQueuedWritingSubmissions_() {
+  const props = PropertiesService.getScriptProperties();
+  const cache = CacheService.getScriptCache();
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) {
-    // Another run is busy (or was killed and its lock has not expired yet): always book a retry.
-    try { scheduleQueuedWritingProcessing_(60); } catch (e) {}
+  if (!lock.tryLock(20000)) {
+    // Another run is choosing an essay: make sure a run follows instead of dropping the work.
+    try { ensureQueuedWritingProcessing_(60); } catch (e) {}
     return;
   }
-  let holdsSlot = false;
-  const props = PropertiesService.getScriptProperties();
+  let next = null;
+  let moreWaiting = false;
+  let ss = null;
   try {
-    // This run is happening now: clear the "due" record and the fired trigger, then book the next run
-    // BEFORE grading. Apps Script kills a run at 6 minutes; on 21 Dec 2026 a run grading several essays
-    // was killed mid-way and nothing ran again, leaving 11 essays ungraded. One essay per run, and a run
-    // already booked, means a killed run costs one essay's delay, never the whole queue.
+    // This run is happening now: clear the "due" record and the fired trigger, then book a safety run BEFORE
+    // grading. Apps Script kills a run at 6 minutes; a run already booked means a killed run costs one delay.
     try { props.deleteProperty(WRITING_QUEUE_DUE_KEY); } catch (e) {}
     deleteAllGradeTriggers_();
     scheduleQueuedWritingProcessing_(WRITING_QUEUE_RESUME_SECONDS);
-    // A submit request is grading an essay right now: come back shortly rather than grade two at once.
-    const cache = CacheService.getScriptCache();
-    if (cache.get(WRITING_GRADING_SLOT_KEY)) {
-      scheduleQueuedWritingProcessing_(60);
-      return;
-    }
-    cache.put(WRITING_GRADING_SLOT_KEY, "queue", WRITING_GRADING_SLOT_TTL_SECONDS);
-    holdsSlot = true;
-    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    ss = SpreadsheetApp.openById(SPREADSHEET_ID);
     const sh = ss.getSheetByName(SHEET_NAME);
     if (!sh || sh.getLastRow() < 2) return;
-    // Only the newest rows, newest first, so old essays that keep failing can never block today's
-    // submissions. An essay that just failed is skipped for a while so it cannot block the others.
+    // Only the newest rows, newest first, so old essays that keep failing can never block today's submissions.
     const rows = getAllSubmissionRowObjects_(sh, WRITING_QUEUE_WINDOW);
     const pending = [];
     primeWritingValuesMemo_(ss);
@@ -3283,43 +3293,51 @@ function processQueuedWritingSubmissions_() {
       pending.push(row);
     }
     clearWritingValuesMemo_();
-    // Skip an essay that just failed, or that has already been started twice without finishing (a run
-    // killed at 6 minutes never reaches the catch block), so one slow essay cannot block the queue.
+    const slots = readGradingSlots_(cache);
+    // Skip an essay being graded right now, one that just failed, or one already started twice without
+    // finishing (a run killed at 6 minutes never reaches the catch block), so one slow essay cannot block the rest.
     const attemptsOf = (row) => Number(cache.get(WRITING_QUEUE_ATTEMPTS_PREFIX + row.rowNumber) || 0);
-    const next = pending.find((row) => !cache.get(WRITING_QUEUE_FAILED_PREFIX + row.rowNumber) && attemptsOf(row) < WRITING_QUEUE_MAX_STARTS);
-    if (next) cache.put(WRITING_QUEUE_ATTEMPTS_PREFIX + next.rowNumber, String(attemptsOf(next) + 1), WRITING_QUEUE_FAILED_TTL_SECONDS * 2);
-    if (!next) {
+    const ready = pending.filter((row) => !slots[row.rowNumber] && !cache.get(WRITING_QUEUE_FAILED_PREFIX + row.rowNumber) && attemptsOf(row) < WRITING_QUEUE_MAX_STARTS);
+    if (!ready.length) {
       if (!pending.length) {
         // Nothing left: no follow-up run, and the watchdog can stand down.
         deleteAllGradeTriggers_();
+        try { props.deleteProperty(WRITING_QUEUE_DUE_KEY); } catch (e) {}
         try { props.deleteProperty(WRITING_QUEUE_PENDING_KEY); } catch (e) {}
-      } else {
+      } else if (pending.some((row) => !slots[row.rowNumber])) {
         logSystem_("QueuedWriting", "Only essays that failed or timed out are left; retrying in 5 minutes", { rows: pending.map((r) => r.rowNumber) });
-        scheduleQueuedWritingProcessing_(5 * 60); // only recently failed essays left: try them again later
+        scheduleQueuedWritingProcessing_(5 * 60);
       }
+      // Otherwise every waiting essay is being graded now; the safety run booked above checks again.
       return;
     }
-    let failed = false;
-    try {
-      tryGradeSubmissionNow_(next.rowNumber);
-      if (!isSubmissionAlreadyGraded_(ss, next.rowNumber)) throw new Error("No writing band was saved.");
-    } catch (err) {
-      failed = true;
-      cache.put(WRITING_QUEUE_FAILED_PREFIX + next.rowNumber, "1", WRITING_QUEUE_FAILED_TTL_SECONDS);
-      logSystem_("QueuedWriting", "Queued grading failed", { row: next.rowNumber, error: String(err) });
+    if (!claimGradingSlotLocked_(cache, ready[0].rowNumber)) {
+      scheduleQueuedWritingProcessing_(60); // all graders are busy
+      return;
     }
-    // Next essay right away if more are waiting; otherwise the booked safety run just finds nothing to do.
-    const moreWaiting = pending.length > 1 || failed;
-    scheduleQueuedWritingProcessing_(moreWaiting ? WRITING_QUEUE_NEXT_SECONDS : WRITING_QUEUE_RESUME_SECONDS);
-    if (!moreWaiting) {
-      deleteAllGradeTriggers_();
-      try { props.deleteProperty(WRITING_QUEUE_PENDING_KEY); } catch (e) {}
-    }
+    next = ready[0];
+    cache.put(WRITING_QUEUE_ATTEMPTS_PREFIX + next.rowNumber, String(attemptsOf(next) + 1), WRITING_QUEUE_FAILED_TTL_SECONDS * 2);
+    moreWaiting = ready.length > 1;
+    // Start another grader at once if essays are still waiting and a slot is free.
+    if (moreWaiting && Object.keys(slots).length + 1 < writingMaxParallel_()) scheduleQueuedWritingProcessing_(WRITING_QUEUE_NEXT_SECONDS);
   } finally {
-    if (holdsSlot) releaseGradingSlot_();
-    try {
-      lock.releaseLock();
-    } catch (e) {}
+    try { lock.releaseLock(); } catch (e) {}
+  }
+  let failed = false;
+  try {
+    tryGradeSubmissionNow_(next.rowNumber);
+    if (!isSubmissionAlreadyGraded_(ss, next.rowNumber)) throw new Error("No writing band was saved.");
+  } catch (err) {
+    failed = true;
+    cache.put(WRITING_QUEUE_FAILED_PREFIX + next.rowNumber, "1", WRITING_QUEUE_FAILED_TTL_SECONDS);
+    logSystem_("QueuedWriting", "Queued grading failed", { row: next.rowNumber, error: String(err) });
+  } finally {
+    releaseGradingSlot_(next.rowNumber);
+  }
+  // A slot is free again: the next essay right away if more were waiting; otherwise the booked safety run
+  // finds nothing to do and clears the queue.
+  if (moreWaiting || failed) {
+    try { ensureQueuedWritingProcessing_(WRITING_QUEUE_NEXT_SECONDS); } catch (e) {}
   }
 }
 // Time-driven every 5 minutes (install once with installWritingQueueWatchdog). Cheap: reads two script
@@ -4267,7 +4285,7 @@ function doPost(e) {
         });
       }
     }
-    const gradeInline = !hasWriting || tryAcquireGradingSlot_();
+    const gradeInline = !hasWriting || tryAcquireGradingSlot_(rowNumber);
     if (gradeInline) {
       try {
         immediateGrade = tryGradeSubmissionNow_(rowNumber);
@@ -4296,10 +4314,11 @@ function doPost(e) {
           });
         }
       } finally {
-        if (hasWriting) releaseGradingSlot_();
+        if (hasWriting) releaseGradingSlot_(rowNumber);
       }
     } else {
-      // Another essay is being graded: save the objective results now and let the queue grade this one.
+      // The maximum number of essays is already being graded: save the objective results now and let the queue
+      // grade this one.
       queuedBehindOtherEssay = true;
       try {
         ensureQueuedWritingProcessing_(WRITING_QUEUE_SOON_SECONDS);
@@ -4317,7 +4336,7 @@ function doPost(e) {
       } catch (syncErr) {
         logSystem_("supabaseSync", "live sync failed (writing queued)", { row: rowNumber, error: String(syncErr) });
       }
-      logSystem_("doPost", "Writing queued (another essay is being graded)", { row: rowNumber });
+      logSystem_("doPost", "Writing queued (graders busy)", { row: rowNumber });
     }
     // Report emails are sent centrally by the Worker (Resend).
     return jsonOutput({

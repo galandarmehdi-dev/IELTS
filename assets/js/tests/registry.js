@@ -261,7 +261,9 @@
   // "ielts-practice-reading-009"), with the code: "IELTS Test 183 (009)", "Test 154 (030)".
   function getExamIdLabel(examId) {
     const value = String(examId || "").trim();
-    if (/^imp-/i.test(value) && TESTS.byId[value]) return getTestLabel(value);
+    // Imported ids, also when saved inside a prefix ("ielts-full-imp-full-test-154-2b0ebec3").
+    const imp = value.match(/imp-[a-z0-9-]+/i);
+    if (imp && TESTS.byId[imp[0].toLowerCase()]) return getTestLabel(imp[0].toLowerCase());
     const m = value.match(/(\d+)/);
     if (!m) return value || "IELTS Test";
     const n = Number(m[1]);

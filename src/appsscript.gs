@@ -2883,6 +2883,9 @@ const WRITING_QUEUE_RESUME_SECONDS = 7 * 60;
 const WRITING_QUEUE_PENDING_KEY = "writing_queue_pending_since";
 const WRITING_QUEUE_FAILED_PREFIX = "writing_queue_failed:";
 const WRITING_QUEUE_FAILED_TTL_SECONDS = 15 * 60;
+const WRITING_QUEUE_ATTEMPTS_PREFIX = "writing_queue_starts:";
+// Starts allowed per essay within 30 minutes before the queue moves on (the 5-minute retry picks it up later).
+const WRITING_QUEUE_MAX_STARTS = 2;
 /**
  * Manually runnable from the Apps Script editor Run dropdown.
  * Re-grades up to 10 submissions that have real writing content but whose
@@ -3231,13 +3234,18 @@ function processQueuedWritingSubmissions_() {
       if (!writingJson || !hasRealWritingContent_(writingJson) || isSubmissionAlreadyGraded_(ss, row.rowNumber)) continue;
       pending.push(row);
     }
-    const next = pending.find((row) => !cache.get(WRITING_QUEUE_FAILED_PREFIX + row.rowNumber));
+    // Skip an essay that just failed, or that has already been started twice without finishing (a run
+    // killed at 6 minutes never reaches the catch block), so one slow essay cannot block the queue.
+    const attemptsOf = (row) => Number(cache.get(WRITING_QUEUE_ATTEMPTS_PREFIX + row.rowNumber) || 0);
+    const next = pending.find((row) => !cache.get(WRITING_QUEUE_FAILED_PREFIX + row.rowNumber) && attemptsOf(row) < WRITING_QUEUE_MAX_STARTS);
+    if (next) cache.put(WRITING_QUEUE_ATTEMPTS_PREFIX + next.rowNumber, String(attemptsOf(next) + 1), WRITING_QUEUE_FAILED_TTL_SECONDS * 2);
     if (!next) {
       if (!pending.length) {
         // Nothing left: no follow-up run, and the watchdog can stand down.
         deleteAllGradeTriggers_();
         try { props.deleteProperty(WRITING_QUEUE_PENDING_KEY); } catch (e) {}
       } else {
+        logSystem_("QueuedWriting", "Only essays that failed or timed out are left; retrying in 5 minutes", { rows: pending.map((r) => r.rowNumber) });
         scheduleQueuedWritingProcessing_(5 * 60); // only recently failed essays left: try them again later
       }
       return;

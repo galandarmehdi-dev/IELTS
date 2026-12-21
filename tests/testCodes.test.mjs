@@ -34,4 +34,5 @@ test("result exam ids map back to the test name with its code", () => {
   assert.equal(R.getExamIdLabel("ielts-full-010"), "IELTS Test 10 (010)");
   assert.equal(R.getExamIdLabel("ielts-full-031"), "Imported exam (031)");
   assert.equal(R.getExamIdLabel("imp-full-test-154-2b0ebec3"), "Test 154 (030)");
+  assert.equal(R.getExamIdLabel("ielts-full-imp-full-test-154-2b0ebec3"), "Test 154 (030)");
 });

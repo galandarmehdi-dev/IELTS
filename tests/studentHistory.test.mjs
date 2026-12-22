@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { ownerFilter, ownsResult, resultKey, selectOwnedResults, withRecordTime } from "../src/studentHistory.mjs";
 
 const profile = { id: "p1", studentIdCode: "S-001" };
@@ -50,4 +51,20 @@ test("a failed query is an error, not an empty history", async () => {
 test("ownership records are looked up by the time format they were saved with", () => {
   assert.equal(withRecordTime({ submittedAt: "2026-06-12T07:54:49.64+00:00" }).submittedAt, "2026-06-12T07:54:49.640Z");
   assert.equal(withRecordTime({ submittedAt: "unknown" }).submittedAt, "unknown");
+});
+
+test("a result saved in the browser and returned by the server shows once", async () => {
+  const owned = await selectOwnedResults({
+    rows: [{ ...row("Mine"), submittedAt: "2026-12-22T08:53:27.778+00:00" }], email: "a@x.com", profile: null, organizationId: "",
+    loadAttempts: async () => [{ ...dbRow("Mine", "a@x.com"), submitted_at: "2026-12-22T08:53:27.778+00:00" }],
+    loadRecovery: async () => [], readRecord: async () => null,
+  });
+  assert.equal(owned[0].submittedAt, "2026-12-22T08:53:27.778Z");
+
+  const source = readFileSync(new URL("../assets/js/history.js", import.meta.url), "utf8");
+  const cut = (name) => source.match(new RegExp(`  function ${name}\\([\\s\\S]*?\\n  }\\n`))[0];
+  const merge = new Function(`${cut("buildMatchKey")}${cut("mergeRowsByMatchKey")}return mergeRowsByMatchKey;`)();
+  const saved = { submitted_at: "2026-12-22T08:53:27.778Z", student_full_name: "Mine", exam_id: "e", reason: "Finished" };
+  assert.equal(merge([{ ...saved, submitted_at: "2026-12-22T08:53:27.778+00:00" }], [saved]).length, 1);
+  assert.equal(merge([{ ...saved, submitted_at: "2026-12-22T08:53:28.778+00:00" }], [saved]).length, 2);
 });

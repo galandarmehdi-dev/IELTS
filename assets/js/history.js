@@ -521,6 +521,12 @@
     return !!detail && !detail.classList.contains("hidden") && buildMatchKey(row) === detailState.matchKey;
   }
 
+  // The server's practice row has the score; what it leaves empty (such as writing text) stays as the browser saved it.
+  function withoutEmptyValues(row) {
+    return Object.fromEntries(Object.entries(row || {}).filter(([key, value]) =>
+      value !== null && value !== undefined && value !== "" && !(value === 0 && /_words$/.test(key))));
+  }
+
   function mergeRowsByMatchKey(primaryRows, secondaryRows) {
     const byKey = new Map();
     (Array.isArray(secondaryRows) ? secondaryRows : []).forEach((row) => {
@@ -818,7 +824,7 @@
       }).catch(() => null);
       const practiceData = await practiceRes?.json?.().catch(() => null);
       if (practiceRes?.ok && practiceData?.ok === true && Array.isArray(practiceData.results)) {
-        rows = mergeRowsByMatchKey(rows, practiceData.results.map(normalizeHistoryRow));
+        rows = mergeRowsByMatchKey(practiceData.results.map(normalizeHistoryRow).map(withoutEmptyValues), rows);
       }
     }
     const diagnosticEndpoint = Registry()?.buildAdminApiUrl?.({

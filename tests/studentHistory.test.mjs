@@ -68,3 +68,19 @@ test("a result saved in the browser and returned by the server shows once", asyn
   assert.equal(merge([{ ...saved, submitted_at: "2026-12-22T08:53:27.778+00:00" }], [saved]).length, 1);
   assert.equal(merge([{ ...saved, submitted_at: "2026-12-22T08:53:28.778+00:00" }], [saved]).length, 2);
 });
+
+test("a practice result keeps the server's score and the browser's saved text", () => {
+  const source = readFileSync(new URL("../assets/js/history.js", import.meta.url), "utf8");
+  const cut = (name) => source.match(new RegExp(`  function ${name}\\([\\s\\S]*?\\n  }\\n`))[0];
+  const { merge, clean } = new Function(
+    `${cut("buildMatchKey")}${cut("withoutEmptyValues")}${cut("mergeRowsByMatchKey")}return { merge: mergeRowsByMatchKey, clean: withoutEmptyValues };`
+  )();
+  const base = { submitted_at: "2026-12-16T11:24:33.000Z", student_full_name: "Mine", exam_id: "ielts-practice-reading-153", reason: "Done" };
+  const [shown, ...rest] = merge(
+    [clean({ ...base, id: "s1", reading_total: 0, writing_task1: "", task1_words: 0, overall_feedback: null })],
+    [{ ...base, id: "", reading_total: null, writing_task1: "My text", task1_words: 2 }]
+  );
+  assert.equal(rest.length, 0);
+  assert.deepEqual([shown.id, shown.reading_total, shown.writing_task1, shown.task1_words], ["s1", 0, "My text", 2]);
+  assert.match(source, /mergeRowsByMatchKey\(practiceData\.results\.map\(normalizeHistoryRow\)\.map\(withoutEmptyValues\), rows\)/);
+});

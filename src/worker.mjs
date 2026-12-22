@@ -21,6 +21,7 @@ import {
   sanitizeImportedContent,
   validateImportedExam,
 } from "./importedExams.mjs";
+import { selectOwnedResults, withRecordTime } from "./studentHistory.mjs";
 
 const OBJECTIVE_DETAIL_CACHE = new Map();
 const OBJECTIVE_DETAIL_TTL_MS = 5 * 60 * 1000;
@@ -1917,9 +1918,20 @@ async function handleAdminApi(request, env, ctx = null) {
     actor: { isSuperAdmin: false, organizationId: tenant.organizationId, tenant },
   });
   const fullRows = summaries.filter((row) => !isPracticeExamId(row?.examId));
-  const owned = [];
-  for (const row of fullRows) {
-      if (await studentOwnsSubmission(row, email, env, tenant.organizationId, linkedProfile)) owned.push(row);
+  let owned;
+  try {
+    owned = await selectOwnedResults({
+      rows: fullRows,
+      email,
+      profile: linkedProfile,
+      organizationId: tenant.organizationId,
+      loadAttempts: (filter) => loadStudentOwnerRows(env, "exam_attempts", "user_email", filter, tenant.organizationId),
+      loadRecovery: (filter) => loadStudentOwnerRows(env, getSubmissionRecoveryTableName(), "login_email", filter, tenant.organizationId),
+      readRecord: (row) => readSubmissionOwnerRecord(env, row, tenant.organizationId),
+    });
+  } catch (error) {
+    console.warn("[student-history] could not load the student's results", error?.message || error);
+    return json(503, { ok: false, error: "Could not load your results. Please try again in a minute." });
   }
 
     return json(200, {
@@ -5865,59 +5877,28 @@ async function authorizeStudentSubmissionAccess(rowLike, auth, request, env) {
   return { ok: true, status: 200, record: null };
 }
 
-async function studentOwnsSubmission(rowLike, email, env, organizationId = "", linkedProfile = null) {
-  const normalizedEmail = normalizeEmail(email);
-  if (!normalizedEmail || !env?.STUDENT_REGISTRY) return false;
-
-  const normalizedOrganizationId = normalizeOrganizationId(organizationId);
-  const resolvedProfile =
-    linkedProfile ||
-    await getStudentProfileByLinkedEmail(env, normalizedEmail, normalizedOrganizationId).catch(() => null);
-  const keys = buildSubmissionLookupKeys(rowLike, normalizedOrganizationId);
-  if (!keys.length) return false;
-
-  for (const key of keys) {
-    const record = await readJsonKv(env.STUDENT_REGISTRY, `submission:${key}`);
-    if (record?.email) {
-      const recordOrganizationId = normalizeOrganizationId(record.organizationId || normalizedOrganizationId);
-      if (normalizedOrganizationId && recordOrganizationId && recordOrganizationId !== normalizedOrganizationId) {
-        return false;
-      }
-      if (normalizeEmail(record.email) === normalizedEmail) return true;
-      const recordProfileId = oneLine(record.studentProfileId || "");
-      const recordStudentIdCode = oneLine(record.studentIdCode || "");
-      if (resolvedProfile) {
-        const resolvedPublicProfile = publicStudentProfile(resolvedProfile) || resolvedProfile;
-        if (recordProfileId && recordProfileId === oneLine(resolvedPublicProfile.id || "")) return true;
-        if (recordStudentIdCode && recordStudentIdCode === oneLine(resolvedPublicProfile.studentIdCode || resolvedProfile.student_id_code || "")) return true;
-      }
-      return false;
-    }
-  }
-
-  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return false;
-  const submittedAt = oneLine(rowLike?.submittedAt || rowLike?.submitted_at || "");
-  const examId = oneLine(rowLike?.examId || rowLike?.exam_id || rowLike?.active_test_id || "");
-  if (!submittedAt || !examId) return false;
-
-  const verifyUrl = new URL(`${String(env.SUPABASE_URL || "").replace(/\/$/, "")}/rest/v1/exam_attempts`);
-  verifyUrl.searchParams.set("select", "id");
-  verifyUrl.searchParams.set("submitted_at", `eq.${submittedAt}`);
-  verifyUrl.searchParams.set("exam_id", `eq.${examId}`);
-  verifyUrl.searchParams.set("user_email", `eq.${normalizedEmail}`);
-  if (normalizedOrganizationId) verifyUrl.searchParams.set("organization_id", `eq.${normalizedOrganizationId}`);
-  verifyUrl.searchParams.set("limit", "1");
-
-  const verifyRes = await fetch(verifyUrl.toString(), {
-    method: "GET",
-    headers: {
-      apikey: String(env.SUPABASE_PUBLISHABLE_KEY || ""),
-      Authorization: `Bearer ${String(env.SUPABASE_PUBLISHABLE_KEY || "")}`,
+async function loadStudentOwnerRows(env, table, emailColumn, filter, organizationId = "") {
+  const res = await supabaseServiceRequest(env, `/rest/v1/${table}`, {
+    query: {
+      select: `submitted_at,student_full_name,exam_id,${emailColumn}`,
+      or: filter,
+      ...(organizationId ? { organization_id: `eq.${normalizeOrganizationId(organizationId)}` } : {}),
+      order: "submitted_at.desc",
+      limit: "1000",
     },
-  }).catch(() => null);
-  if (!verifyRes?.ok) return false;
-  const rows = await verifyRes.json().catch(() => []);
-  return Array.isArray(rows) && rows.length > 0;
+  });
+  if (!res.ok || !Array.isArray(res.data)) throw new Error(res.error || `Could not read ${table}.`);
+  return res.data;
+}
+
+async function readSubmissionOwnerRecord(env, row, organizationId = "") {
+  const preferred = normalizeOrganizationId(organizationId);
+  const keys = new Set([withRecordTime(row), row].flatMap((item) => buildSubmissionLookupKeys(item, preferred)));
+  for (const key of keys) {
+    const record = await readJsonKv(env?.STUDENT_REGISTRY, `submission:${key}`);
+    if (record?.email) return record;
+  }
+  return null;
 }
 
 function getSupabaseServiceKey(env) {

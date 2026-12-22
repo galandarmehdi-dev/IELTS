@@ -7315,6 +7315,26 @@ async function getPracticeAttemptsForQuestionAnalytics(env, actor, options = {})
   return res.data;
 }
 
+// The test an attempt belongs to, as "ielts<N>". Imported exams are saved under their own id
+// (imp-full-test-154-…); they map to their exam number (Test 154 is ielts30), whose key buildObjectiveAnswerMap
+// already finds. Before 22 Dec 2026 those ids normalised to "" and every imported-exam attempt was dropped.
+function questionAnalyticsTestId(row, finalPayload) {
+  const candidates = [
+    inferObjectiveTestId(row || {}, finalPayload || null),
+    row?.active_test_id, row?.activeTestId, row?.exam_id, row?.examId, finalPayload?.examId,
+  ].map((value) => oneLine(value || "").toLowerCase()).filter(Boolean);
+  for (const value of candidates) {
+    if (isImportedTestId(value)) {
+      const number = getImportedTestNumber(getPublishedImportedExam(value));
+      if (number) return `ielts${number}`;
+      continue; // not cached: the exam id (ielts-full-030) still names the number
+    }
+    const normalized = normalizeCoverageTestId(value);
+    if (normalized) return normalized;
+  }
+  return "";
+}
+
 function shouldIncludeSectionForAnalytics(sectionFilter, section) {
   const wanted = String(sectionFilter || "all").toLowerCase();
   if (wanted === "all") return true;
@@ -7849,12 +7869,7 @@ async function handleAdminQuestionAnalytics(request, env, auth) {
     const fullRows = modeFilter === "practice" ? [] : await getFullAttemptsForQuestionAnalytics(env, auth, { classroomId });
     for (const row of fullRows) {
       const finalPayload = parseFinalPayloadForAnalytics(row?.final_payload);
-      const testId = normalizeCoverageTestId(
-        inferObjectiveTestId(row, finalPayload) ||
-        row?.active_test_id || row?.activeTestId ||
-        row?.exam_id || row?.examId ||
-        finalPayload?.examId
-      );
+      const testId = questionAnalyticsTestId(row, finalPayload);
       if (!testId) continue;
       if (testIdFilter && testId !== testIdFilter) continue;
 
@@ -7926,12 +7941,7 @@ async function handleAdminQuestionAnalytics(request, env, auth) {
       const legacyRows = await getObjectiveAttemptsForQuestionAnalytics(env, auth, { classroomId, limit: 3000 });
       legacyRows.forEach((row) => {
         const finalPayload = parseFinalPayloadForAnalytics(row?.final_payload);
-        const testId = normalizeCoverageTestId(
-          inferObjectiveTestId(row, finalPayload) ||
-          row?.active_test_id || row?.activeTestId ||
-          row?.exam_id || row?.examId ||
-          finalPayload?.examId
-        );
+        const testId = questionAnalyticsTestId(row, finalPayload);
         if (!testId) return;
         if (testIdFilter && testId !== testIdFilter) return;
         if (shouldIncludeSectionForAnalytics(section, "listening")) {
@@ -8000,9 +8010,7 @@ async function handleAdminQuestionAnalytics(request, env, auth) {
       const practiceSection = String(row?.practice_section || row?.practiceSection || "").toLowerCase();
       if (!["listening", "reading"].includes(practiceSection)) return;
       if (!shouldIncludeSectionForAnalytics(section, practiceSection)) return;
-      const testId = normalizeCoverageTestId(
-        oneLine(row?.active_test_id || row?.exam_id || row?.examId || "")
-      );
+      const testId = questionAnalyticsTestId(row, null);
       if (!testId) return;
       if (testIdFilter && testId !== testIdFilter) return;
       const review = Array.isArray(row?.summary?.review) ? row.summary.review : [];

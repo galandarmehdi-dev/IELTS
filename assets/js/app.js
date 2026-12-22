@@ -3308,13 +3308,13 @@
       if ($("qaSummaryHardestExam")) {
         const hardest = safe.hardestExam || null;
         $("qaSummaryHardestExam").textContent = hardest
-          ? `${String(hardest.testId || "").toUpperCase()} · ${String(hardest.section || "").toUpperCase()} · ${Number(hardest.averageWrongRate || 0).toFixed(1)}%`
+          ? `${qaTestLabel(hardest.testId)} · ${String(hardest.section || "").toUpperCase()} · ${Number(hardest.averageWrongRate || 0).toFixed(1)}%`
           : "—";
       }
       if ($("qaSummaryMostMissed")) {
         const top = safe.mostMissedQuestion || null;
         $("qaSummaryMostMissed").textContent = top
-          ? `${String(top.testId || "").toUpperCase()} ${String(top.section || "").toUpperCase()} Q${top.questionNumber} · ${Number(top.wrongRate || 0).toFixed(1)}%`
+          ? `${qaTestLabel(top.testId)} ${String(top.section || "").toUpperCase()} Q${top.questionNumber} · ${Number(top.wrongRate || 0).toFixed(1)}%`
           : "—";
       }
     }
@@ -3328,7 +3328,7 @@
       const pct = (v) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)}%`);
       tbody.innerHTML = list.map((e) => `
         <tr class="ui-data-row">
-          <td>${escapeHtml(String(e.testId || "").toUpperCase())}</td>
+          <td>${escapeHtml(qaTestLabel(e.testId))}</td>
           <td>${escapeHtml(String(e.section || "").toUpperCase())}</td>
           <td>${escapeHtml(`${e.attempts} · ${e.uniqueStudents}`)}</td>
           <td>${escapeHtml(pct(e.observedAccuracy))}</td>
@@ -3378,7 +3378,7 @@
           .join(" · ") || "—";
         return `
           <tr class="ui-data-row">
-            <td>${escapeHtml(String(row.testId || "").toUpperCase())}</td>
+            <td>${escapeHtml(qaTestLabel(row.testId))}</td>
             <td>${escapeHtml(String(row.section || "").toUpperCase())}</td>
             <td>${escapeHtml(String(row.questionNumber || ""))}${row.questionVersion ? `<div class="small" title="${escapeHtml(row.questionText || "")}">${row.questionVersion === 1 ? "v1 · original wording" : "v2 · revised wording"}</div>` : ""}</td>
             <td>${escapeHtml(row.excludeBlank
@@ -3467,7 +3467,7 @@
         setQuestionAnalyticsStatus("Type the correct answer first.", "error");
         return;
       }
-      const label = `${String(row.testId || "").toUpperCase()} ${String(row.section || "").toUpperCase()} Q${row.questionNumber}`;
+      const label = `${qaTestLabel(row.testId)} ${String(row.section || "").toUpperCase()} Q${row.questionNumber}`;
       const same = answer === String(row.correctAnswer || "");
       const ok = same ? true : window.confirm(
         `Change the answer key for ${label} from "${row.correctAnswer}" to "${answer}"?\n\n` +
@@ -3513,12 +3513,20 @@
       if (current) select.value = current;
     }
 
+    // "ielts30" → "Test 154 (030)" for imported exams (numbered after the 23 built-in tests); built-in tests keep "IELTS5".
+    function qaTestLabel(testId) {
+      const value = String(testId || "");
+      const m = value.match(/^ielts(\d+)$/i);
+      if (m && Number(m[1]) > 23) return examIdLabel(`ielts-full-${String(Number(m[1])).padStart(3, "0")}`) || value.toUpperCase();
+      return value.toUpperCase();
+    }
+
     function populateQuestionAnalyticsTestFilter() {
       const select = $("qaTestFilter");
       if (!select) return;
       const current = String(select.value || "");
       const tests = Array.isArray(questionAnalyticsState.tests) ? questionAnalyticsState.tests : [];
-      select.innerHTML = `<option value="">All taken tests</option>${tests.map((testId) => `<option value="${escapeHtml(testId)}">${escapeHtml(String(testId || "").toUpperCase())}</option>`).join("")}`;
+      select.innerHTML = `<option value="">All taken tests</option>${tests.map((testId) => `<option value="${escapeHtml(testId)}">${escapeHtml(qaTestLabel(testId))}</option>`).join("")}`;
       if (current && tests.includes(current)) select.value = current;
     }
 

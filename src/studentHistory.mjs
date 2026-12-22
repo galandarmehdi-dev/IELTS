@@ -74,5 +74,6 @@ export async function selectOwnedResults({ rows, email, profile, organizationId,
       ownsResult({ record: await readRecord(row), savedEmail: savedEmails.get(resultKey(row)), email, profile, organizationId })
     )
   );
-  return candidates.filter((_, index) => owned[index]);
+  // Browser time format, so the page can match these with its saved copies and open their details.
+  return candidates.filter((_, index) => owned[index]).map(withRecordTime);
 }

@@ -505,8 +505,11 @@
   }
 
   function buildMatchKey(row) {
+    // The same moment is written "...Z" by the browser and "...+00:00" by the database.
+    const submittedAt = String(row?.submittedAt || row?.submitted_at || "").trim();
+    const time = Date.parse(submittedAt);
     return [
-      String(row?.submittedAt || row?.submitted_at || "").trim().toLowerCase(),
+      Number.isNaN(time) ? submittedAt.toLowerCase() : new Date(time).toISOString(),
       String(row?.studentFullName || row?.student_full_name || "").replace(/\s+/g, " ").trim().toLowerCase(),
       String(row?.examId || row?.exam_id || row?.active_test_id || "").trim().toLowerCase(),
       String(row?.reason || "").replace(/\s+/g, " ").trim().toLowerCase(),

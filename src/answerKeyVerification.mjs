@@ -177,3 +177,17 @@ for (const [t, secs] of Object.entries(AUDIT_2026_11_26)) {
   ANSWER_KEY_VERIFICATION[t] = ANSWER_KEY_VERIFICATION[t] || {};
   for (const [sec, qs] of Object.entries(secs)) ANSWER_KEY_VERIFICATION[t][sec] = { ...(ANSWER_KEY_VERIFICATION[t][sec] || {}), ...qs };
 }
+
+// Test 5 Reading checked question by question against the passages, 23 Dec 2026 (approved by the site administrator).
+Object.assign(ANSWER_KEY_VERIFICATION.ielts5.reading, {
+  7: { status: "verified", key: "science", evidence: "Approved by the site administrator on 2026-12-23. 'came second in science, third in reading and sixth in math'. 'national development' was wrongly accepted." },
+  10: { status: "verified", key: "language", evidence: "Approved by the site administrator on 2026-12-23. 'children started learning a third language'. 'memorisation' was wrongly accepted." },
+  11: { status: "verified", key: "equipment / resources / teaching resources", evidence: "Approved by the site administrator on 2026-12-23. 'The equal distribution of equipment… all teachers had their fair share of teaching resources': both fit." },
+  13: { status: "verified", key: "respect", evidence: "Approved by the site administrator on 2026-12-23. 'autonomous decision making and respect made the job desirable'. 'status' and 'social respect' were wrongly accepted." },
+  22: { status: "verified", key: "periodic unsettling", evidence: "Approved by the site administrator on 2026-12-23. 'with periodic unsettling to prevent clumping'. 'fermentation process' was wrongly accepted." },
+  24: { status: "verified", key: "liquified yogurt / liquefied yogurt / yogurt / liquefied yoghurt / yoghurt", evidence: "Approved by the site administrator on 2026-12-23. 'akin to liquefied yogurt'; the passage also spells it 'yoghurt'." },
+  36: { status: "verified", key: "acquaintances", evidence: "Approved by the site administrator on 2026-12-23. 'greatest diversity of acquaintances enjoyed far more success'. 'conversations' was wrongly accepted." },
+  37: { status: "verified", key: "conversations", evidence: "Approved by the site administrator on 2026-12-23. 'forces himself to initiate conversations'. 'behaviour' was wrongly accepted." },
+  38: { status: "verified", key: "internet", evidence: "Approved by the site administrator on 2026-12-23. 'the rise of the Internet would make the need for shared working space obsolete… the opposite has occurred'. 'behaviour' was wrongly accepted." },
+  39: { status: "verified", key: "cities", evidence: "Approved by the site administrator on 2026-12-23. 'Cities, however, allow our ingenuity to grow'. 'waste' was wrongly accepted." },
+});

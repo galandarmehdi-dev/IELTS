@@ -8863,6 +8863,8 @@ async function handleAdminRecountObjectiveScores(request, env) {
   const onlyTests = Array.isArray(payload?.testIds) && payload.testIds.length
     ? new Set(payload.testIds.map((id) => canonicalAnswerKeyTestId(id)))
     : null;
+  // Limits the run to chosen attempts (exam_attempts ids).
+  const onlyAttempts = Array.isArray(payload?.attemptIds) ? new Set(payload.attemptIds.map(String)) : null;
   await hydrateAnswerKeyFixes(env, true);
 
   const res = await supabaseServiceRequest(env, "/rest/v1/exam_attempts", {
@@ -8876,6 +8878,7 @@ async function handleAdminRecountObjectiveScores(request, env) {
 
   const work = [];
   res.data.forEach((row) => {
+    if (onlyAttempts && !onlyAttempts.has(String(row.id))) return;
     ["listening", "reading"].forEach((skill) => {
       const rowTestId = inferObjectiveTestId({ active_test_id: row?.[`${skill}_test_id`] || row?.active_test_id, exam_id: row?.exam_id }, null);
       const testId = rowTestId ? canonicalAnswerKeyTestId(rowTestId) : "";

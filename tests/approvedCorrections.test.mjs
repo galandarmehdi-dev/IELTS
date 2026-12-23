@@ -140,3 +140,18 @@ test("protection: a sync cannot silently change a verified key", () => {
   }
   assert.ok(pinned >= 10);
 });
+
+test("Test 5 Reading: leftover alternatives no longer score, fair answers do, and old attempts keep their key", () => {
+  const now = applyQuestionVersionKeys("ielts5", "reading", K.ielts5.reading, "2026-12-22T11:24:38Z");
+  for (const [q, answer] of [[7, "science"], [10, "language"], [11, "resources"], [11, "teaching resources"], [11, "equipment"], [13, "respect"],
+    [22, "periodic unsettling"], [24, "yoghurt"], [36, "acquaintances"], [37, "conversations"], [38, "internet"], [39, "cities"]]) {
+    assert.ok(isAnswerCorrect(answer, now[q]), `Q${q} accepts ${answer}`);
+  }
+  for (const [q, answer] of [[7, "national development"], [10, "memorisation"], [13, "status"], [13, "social respect"], [22, "fermentation process"],
+    [36, "conversations"], [37, "behaviour"], [38, "behaviour"], [39, "waste"]]) {
+    assert.ok(!isAnswerCorrect(answer, now[q]), `Q${q} rejects ${answer}`);
+  }
+  const old = applyQuestionVersionKeys("ielts5", "reading", K.ielts5.reading, "2026-04-07T10:00:00Z");
+  assert.ok(isAnswerCorrect("national development", old[7]) && isAnswerCorrect("waste", old[39]));
+  assert.ok(!isAnswerCorrect("resources", old[11]));
+});

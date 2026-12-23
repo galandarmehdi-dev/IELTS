@@ -18,6 +18,77 @@ export const TEST5_READING_REPLACED_AT = "2026-04-08T08:05:00Z";
 export const QUESTION_VERSIONS = {
   ielts5: {
     reading: {
+      // 23 Dec 2026: leftover alternatives from the old page removed (Q11 and Q24 accept one more fair answer).
+      7: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q7 as shown before 8 Apr 2026", key: "national development / science", historicalKey: "national development / science", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "In the most recent tests, Finland's top subject was", key: "science" },
+      },
+      10: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q10 as shown before 8 Apr 2026", key: "memorisation / language", historicalKey: "memorisation / language", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "Young pupils had to study an additional", key: "language" },
+      },
+      11: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q11 as shown before 8 Apr 2026", key: "equipment", historicalKey: "equipment", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "All teachers were given the same", key: "equipment / resources / teaching resources" },
+      },
+      13: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q13 as shown before 8 Apr 2026", key: "respect / status / social respect", historicalKey: "respect / status / social respect", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "Applicants were attracted to the", key: "respect" },
+      },
+      22: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q22 as shown before 8 Apr 2026", key: "fermentation process / periodic unsettling", historicalKey: "fermentation process / periodic unsettling", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "What needs to happen to kefir while it is ripening?", key: "periodic unsettling" },
+      },
+      24: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q24 as shown before 8 Apr 2026", key: "liquified yogurt / liquefied yogurt / yogurt", historicalKey: "liquified yogurt / liquefied yogurt / yogurt", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "The texture of kefir in the mouth is similar to what?", key: "liquified yogurt / liquefied yogurt / yogurt / liquefied yoghurt / yoghurt" },
+      },
+      36: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q36 as shown before 8 Apr 2026", key: "conversations / acquaintances", historicalKey: "conversations / acquaintances", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "Lehrer: company owners must have a wide range of", key: "acquaintances" },
+      },
+      37: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q37 as shown before 8 Apr 2026", key: "behaviour / conversations", historicalKey: "behaviour / conversations", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "It's important to start", key: "conversations" },
+      },
+      38: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q38 as shown before 8 Apr 2026", key: "behaviour / internet", historicalKey: "behaviour / internet", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "has not replaced the need for physical contact.", key: "internet" },
+      },
+      39: {
+        approvedBy: "site administrator",
+        reason: "Test 5 Reading was replaced on 8 Apr 2026; the key was checked against the current passage on 23 Dec 2026.",
+        revisedAt: TEST5_READING_REPLACED_AT,
+        v1: { text: "Q39 as shown before 8 Apr 2026", key: "waste / cities", historicalKey: "waste / cities", historicalPolicy: "Marked as before the replacement." },
+        v2: { text: "Geoffrey West: living in", key: "cities" },
+      },
       1: {
         approvedBy: "site administrator",
         reason: "Test 5 Reading was replaced on 8 Apr 2026 (new headings lists and questions). The old double key accepted the old heading number; for current attempts it wrongly credited it, and Q17 did not accept the correct heading.",
